@@ -6,7 +6,6 @@ const { setSessionStatus } = require("../services/angelFeed");
 dotenv.config();
 
 let smartApiInstance = null;
-let sessionData = null;
 
 function getFrontendAuthConfig(req, res) {
   res.json({
@@ -31,7 +30,6 @@ async function loginSmartAPI(req, res) {
     );
 
     smartApiInstance = smartApi;
-    sessionData = data;
 
     res.json({ success: true, data });
   } catch (err) {
@@ -44,7 +42,6 @@ async function loginSmartAPI(req, res) {
 async function autoLogin() {
   try {
     const code = totp(process.env.ANGEL_ONE_TOTP_SECRET);
-    console.log("🔢 Generated TOTP:", code);
 
     const smartApi = new SmartAPI({ api_key: process.env.ANGEL_ONE_API_KEY });
 
@@ -55,13 +52,11 @@ async function autoLogin() {
     );
 
     smartApiInstance = smartApi;
-    sessionData = data;
 
 
-    // ✅ Fetch and print profile
-    const profile = await smartApi.getProfile();
+    // Keep the existing profile verification without logging personal data.
+    await smartApi.getProfile();
     console.log("✅ Angel One login successful!");
-    console.log("👤 Profile Data:", profile.data);
     setSessionStatus(true);
     return data;
   } catch (err) {

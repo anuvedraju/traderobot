@@ -124,6 +124,17 @@ function initSocketServer(httpServer) {
           return console.warn("⚠️ Invalid updateTrade payload:", data);
     
         const tokenStr = token.toString().trim();
+        const candidates = getTrades().filter(trade =>
+          String(trade.symboltoken) === tokenStr && ["running", "closing"].includes(trade.trade_status));
+        const trade = data.orderid != null
+          ? candidates.find(trade => String(trade.orderid) === String(data.orderid))
+          : candidates.length === 1 ? candidates[0] : null;
+        if (!trade) {
+          socket.emit("tradeActionError", { token: tokenStr, orderid: data.orderid,
+            error: "Cannot identify a unique active trade for this action" });
+          return;
+        }
+        const identifier = trade.orderid || tokenStr;
         console.log(`📝 Frontend requested action → ${tokenStr}`, type);
     
         switch (type) {
@@ -134,37 +145,29 @@ function initSocketServer(httpServer) {
               console.warn("⚠️ Invalid take_profit amount:", value);
               return;
             }
-            updateTrade(tokenStr, { take_profit: takeProfit });
+            updateTrade(identifier, { take_profit: takeProfit });
             break;
           }
+          case "0":
           case "10":
-            console.log("➡️ Setting stop-loss = 10");
-            updateTrade(tokenStr, { stop_loss: 10 });
-            break;
-    
           case "450":
-            console.log("➡️ Setting stop-loss = 450");
-            updateTrade(tokenStr, { stop_loss: 450 });
-            break;
-
           case "800":
-            console.log("➡️ Setting stop-loss = 800");
-            updateTrade(tokenStr, { stop_loss: 800 });
+            updateTrade(identifier, { stop_loss: Number(type), stop_loss_manual: true });
             break;
 
           case "50%":
             console.log("➡️ Setting target = 50");
-            updateTrade(tokenStr, { target: 50 });
+            updateTrade(identifier, { target: 50 });
             break;
 
           case "70%":
             console.log("➡️ Setting target = 70");
-            updateTrade(tokenStr, { target: 70 });
+            updateTrade(identifier, { target: 70 });
             break;
     
           case "M":  // Market close
             console.log("➡️ Closing trade at MARKET");
-            await closeTrade(tokenStr);
+            await closeTrade(identifier);
             break;
     
           default:
@@ -172,11 +175,8 @@ function initSocketServer(httpServer) {
             return;
         }
     
-        // Emit updated trade to frontend
-        io.to(tokenStr).emit("tradeUpdated", {
-          token: tokenStr,
-          type,
-        });
+        // updateTrade/closeTrade publish the full authoritative trade through
+        // tradeEmitter. A token-only acknowledgement can create phantom entries.
     
       } catch (err) {
         console.error("❌ Failed to process trade update:", err.message);

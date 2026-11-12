@@ -5,10 +5,15 @@ const path = require("path");
 const EventEmitter = require("events");
 
 const FILE_PATH = path.join(__dirname, "trades.json");
+const SAVE_INTERVAL_MS = 1000;
 const tradeEmitter = new EventEmitter();
 
 let trades = [];
 let saveTimer = null;
+
+function stopLossAmount(value) {
+  return value === 0 || value === "0" ? 0 : Number(value) || 800;
+}
 
 /**
  * Add a new trade and subscribe to its token feed.
@@ -30,7 +35,18 @@ function addTrade(order = {}) {
   );
   if (existing) {
     if (order.order_source === "Traderobot" || order.ordertag === "Traderobot") {
-      updateTrade(existing.orderid, { ordertag: "Traderobot", order_source: "Traderobot" });
+      const updates = { ordertag: "Traderobot", order_source: "Traderobot" };
+      // The fill feed may create this entry before the HTTP response arrives.
+      // Apply its requested risk settings without resetting broker fill/state.
+      if (!["closed", "cancelled", "rejected", "closing"].includes(existing.trade_status)) {
+        if (order.stop_loss != null && !existing.stop_loss_manual) updates.stop_loss = stopLossAmount(order.stop_loss);
+        if (order.take_profit !== undefined) {
+          updates.take_profit = order.take_profit != null && order.take_profit !== "" &&
+            Number.isFinite(Number(order.take_profit)) ? Number(order.take_profit) : null;
+        }
+        if (order.trail !== undefined) updates.trail = order.trail;
+      }
+      updateTrade(existing.orderid, updates);
     }
     return existing;
   }
@@ -53,7 +69,7 @@ function addTrade(order = {}) {
     profit_loss: 0,
     highest_profit: 0,
     limit_sell_price: Number(order.limit_sell_price) || null,
-    stop_loss: Number(order.stop_loss) || 800,
+    stop_loss: stopLossAmount(order.stop_loss),
     take_profit:
       order.take_profit != null && order.take_profit !== "" &&
       Number.isFinite(Number(order.take_profit))
@@ -73,46 +89,35 @@ function addTrade(order = {}) {
     ],
   };
 
-  // 🔍 Case 1: SELL order and a running BUY trade exists
+  // Keep sell orders attached to their selected entry, not an arbitrary token match.
   if (type === "SELL") {
-    console.log("type SELL");
-    const runningTrade = trades.find(
-      (t) => t.symboltoken === token && t.trade_status === "running"
-    );
-    if (runningTrade) {
-      console.log(
-        `🔁 Running trade found for ${tradingsymbol}, replacing currentOrder...`
-      );
-
-      // ✅ Replace the existing currentOrder array entirely with the new SELL order
-      runningTrade.currentOrder = [
-        {
-          orderid: order.orderid,
-          transactiontype: "SELL",
-          ordertag: order.ordertag || "",
-          order_source: order.order_source === "Traderobot" || order.ordertag === "Traderobot" ? "Traderobot" : "angelone",
-          price: order.sell_price || order.price || 0,
-          quantity: order.quantity || 1,
-        },
-      ];
-
-      // Optional: update trade status to indicate it’s closing
-      runningTrade.updatedAt = new Date();
-
-      // Emit updated trade to frontend and persist
-      emitTrade(runningTrade);
-      scheduleSave();
-
-      console.log(
-        `✅ Replaced currentOrder for running trade: ${tradingsymbol}`
-      );
-      return runningTrade;
+    const known = order.orderid && trades.find(trade =>
+      (Array.isArray(trade.currentOrder) ? trade.currentOrder : []).some(current =>
+        current.transactiontype === "SELL" && String(current.orderid) === String(order.orderid)));
+    if (known) return known;
+    const candidates = trades.filter(trade =>
+      trade.symboltoken === token && ["running", "closing"].includes(trade.trade_status) &&
+      (!order.exchange || trade.exchange === order.exchange) &&
+      (!order.producttype || trade.producttype === order.producttype));
+    const entry = order.entry_orderid != null
+      ? candidates.find(trade => String(trade.orderid) === String(order.entry_orderid))
+      : candidates.length === 1 ? candidates[0] : null;
+    if (!entry) {
+      console.warn(`Cannot identify a unique entry for sell order ${order.orderid}`);
+      return null;
     }
-  } else {
-    trades.push(tradeData);
+    const orders = Array.isArray(entry.currentOrder) ? entry.currentOrder : [];
+    entry.currentOrder = [...orders.filter(current => current.transactiontype === "SELL"), {
+      orderid: order.orderid, transactiontype: "SELL", ordertag: order.ordertag || "",
+      order_source: tradeData.order_source, price: order.sell_price || order.price || 0,
+      quantity: order.quantity || 1, variety: order.variety || "NORMAL", status: order.trade_status || "pending",
+    }];
+    entry.updatedAt = new Date();
+    emitTrade(entry);
+    scheduleSave();
+    return entry;
   }
-
-  // 🔍 Case 2: BUY order or no running trade found
+  trades.push(tradeData);
 
   console.log(`✅ Trade added: ${tradingsymbol} (${token})`);
 
@@ -202,7 +207,7 @@ function updatePnL(symboltoken, ltp) {
     if (["closed", "cancelled", "canceled", "rejected"].includes(t.trade_status)) return;
     t.last_traded_price = ltp;
     if (t.trade_status === "running") {
-      t.profit_loss = Number(((ltp - t.buy_price) * t.quantity).toFixed(2));
+      t.profit_loss = calculatePositionPnL(t, ltp);
       t.highest_profit = Math.max(t.highest_profit || 0, t.profit_loss);
     }
     t.updatedAt = new Date();
@@ -211,6 +216,11 @@ function updatePnL(symboltoken, ltp) {
 
   scheduleSave();
 }
+// Keep rounding at the total-position level, exactly as before.
+function calculatePositionPnL(trade, price) {
+  return Number(((price - trade.buy_price) * trade.quantity).toFixed(2));
+}
+
 function setPnL(symboltoken, price) {
   if (!symboltoken || !price) return;
   const token = symboltoken.toString();
@@ -219,7 +229,7 @@ function setPnL(symboltoken, price) {
   if (!tokenTrades.length) return;
 
   tokenTrades.forEach((t) => {
-    t.profit_loss = Number(((price - t.buy_price) * t.quantity).toFixed(2));
+    t.profit_loss = calculatePositionPnL(t, price);
     t.updatedAt = new Date();
     emitTrade(t);
   });
@@ -251,14 +261,21 @@ function clearTrades() {
   console.log("🧹 Cleared all trades.");
 }
 
-// Debounced file save
+// Bound the wait from the first dirty update. Resetting on every tick could
+// postpone persistence forever on an active feed.
 function scheduleSave() {
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveToFile, 1000);
+  if (saveTimer) return;
+  saveTimer = setTimeout(saveToFile, SAVE_INTERVAL_MS);
 }
 function saveToFile() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
   try {
-    fs.writeFileSync(FILE_PATH, JSON.stringify(trades, null, 2), "utf-8");
+    // Replace in the same directory so an interrupted write cannot truncate the
+    // last valid snapshot. This does not provide multi-process coordination.
+    const temporaryPath = `${FILE_PATH}.tmp`;
+    fs.writeFileSync(temporaryPath, JSON.stringify(trades, null, 2), "utf-8");
+    fs.renameSync(temporaryPath, FILE_PATH);
   } catch (err) {
     console.error("❌ Save trades error:", err.message);
   }

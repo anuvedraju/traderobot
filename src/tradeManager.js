@@ -1,4 +1,3 @@
-const { exitExternalBuy } = require("./services/externalBuyGuard");
 // src/tradeManager.js
 const { feedEmitter } = require("./services/angelFeed");
 const {
@@ -14,9 +13,9 @@ const { startSearchCooldown } = require("./services/searchCooldown");
 
 let isInitialized = false;
 
-/**
- * Initialize and manage trade updates from live ticks and orders.
- */
+const FEED_PRICE_UNITS_PER_RUPEE = 100;
+
+// Feed registration and input normalization.
 function initTradeManager() {
   if (isInitialized) {
     console.log("🧠 Trade Manager already initialized.");
@@ -40,7 +39,7 @@ function normalizeSymbolToken(value) {
 }
 
 function normalizeStatus(value) {
-  return value?.toString().trim().toLowerCase();
+  return value?.toString().trim().toLowerCase().replace(/^canceled$/, "cancelled");
 }
 
 function normalizeTransactionType(value) {
@@ -49,179 +48,152 @@ function normalizeTransactionType(value) {
 
 function normalizeLtp(rawLtp) {
   const value = Number(rawLtp);
-  if (!value) return 0;
-  return value / 100;
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return value / FEED_PRICE_UNITS_PER_RUPEE;
 }
 
-/**
- * Handle tick updates: update PnL, manage take profit, SL & trailing logic.
- */
+// Market ticks update PnL before evaluating any position-management rules.
 function handleTick(tick) {
   try {
-    // ─────────────────────────────────────────────
-    // Normalize symboltoken
-    // ─────────────────────────────────────────────
     const symboltoken = normalizeSymbolToken(
-      tick.symboltoken ||
-        tick.token ||
-        tick.Token ||
-        tick.symbol ||
-        tick.tradingsymbol,
+      tick.symboltoken || tick.token || tick.Token || tick.symbol || tick.tradingsymbol,
     );
     if (!symboltoken) return;
 
-    // ─────────────────────────────────────────────
-    // Normalize LTP
-    // ─────────────────────────────────────────────
     const ltp = normalizeLtp(tick.ltp ?? tick.last_traded_price);
     if (ltp <= 0) return;
 
-    // ─────────────────────────────────────────────
-    // Update PnL
-    // ─────────────────────────────────────────────
     updatePnL(symboltoken, ltp);
-
-    // ─────────────────────────────────────────────
-    // Process active trades for this symbol
-    // ─────────────────────────────────────────────
     const symbolTrades = getActiveTrades().filter(
-      (t) => t.symboltoken?.toString() === symboltoken,
+      (trade) => trade.symboltoken?.toString() === symboltoken,
     );
-
     for (const trade of symbolTrades) {
-      if (trade.trade_status !== "running") continue;
-
-      // ─────────────────────────────────────────────
-      // Update highest profit
-      // ─────────────────────────────────────────────
-      if (trade.profit_loss > (trade.highest_profit || 0)) {
-        updateTrade(symboltoken, {
-          highest_profit: trade.profit_loss,
-        });
-      }
-
-      // ─────────────────────────────────────────────
-      // Stop-loss logic
-      // ─────────────────────────────────────────────
-      const loss = Number(trade.profit_loss || 0);
-      const stopLoss = Number(trade.stop_loss || 800);
-
-      // Exchange rules activate the pullback exit level from peak position PnL.
-      if ((trade.exchange === "BFO" && trade.highest_profit > 1800) ||
-          (trade.exchange === "NFO" && trade.highest_profit > 1800)) {
-        updateTrade(symboltoken, { take_profit: 950 });
-      }
-
-      // Take profit is a pullback floor in total position PnL (rupees).
-      // Require a prior peak above it so setting it before a rise cannot exit early.
-      // Mark closing before submitting so subsequent ticks cannot submit twice.
-      const takeProfit = trade.take_profit == null || trade.take_profit === ""
-        ? null
-        : Number(trade.take_profit);
-      if (takeProfit !== null && Number.isFinite(takeProfit) &&
-          trade.highest_profit > takeProfit && loss <= takeProfit) {
-        console.log(`🎯 ${symboltoken} hit take-profit | PnL: ₹${loss} | Target: ₹${takeProfit}`);
-        updateTrade(symboltoken, { trade_status: "closing" });
-        closeTrade(symboltoken);
-        continue;
-      }
-
-      if (loss <= -stopLoss) {
-        console.log(`🚨 ${symboltoken} hit stop-loss | PnL: ₹${loss}`);
-        updateTrade(symboltoken, { trade_status: "closing" });
-        closeTrade(symboltoken);
-        updateTrade(symboltoken, { stop_loss: 10 });
-        startSearchCooldown();
-        continue;
-      }
-
-//normal
-//extra 
-      if (trade.highest_profit > 850 && stopLoss !== 10) {
-        console.log(`🔒 Tightening stop-loss for ${symboltoken} to ₹10`);
-        updateTrade(symboltoken, { stop_loss: 800 });
-      }
-      if (trade.highest_profit > 1800 && trade.exchange === "NFO") {
-        console.log(`🔒 Tightening stop-loss for ${symboltoken} to ₹10`);
-        updateTrade(symboltoken, { stop_loss: 10 });
-        // updateTrade(symboltoken, { target: 45 });
-        closeTrade(symboltoken);
-      }
-        if (trade.highest_profit > 1800 && trade.exchange === "BFO") {
-        console.log(`🔒 Tightening stop-loss for ${symboltoken} to ₹10`);
-        // closeTrade(symboltoken);
-        updateTrade(symboltoken, { stop_loss: 10 });
-        // updateTrade(symboltoken, { target: 40 });
-        closeTrade(symboltoken);
-      }
-
-      // ─────────────────────────────────────────────
-      // Trailing target logic
-      // ─────────────────────────────────────────────
-      handleTrailingTarget({
-        trade,
-        symboltoken,
-      });
+      if (trade.trade_status === "running") manageRunningTrade(trade, symboltoken);
     }
   } catch (err) {
     console.error("❌ [TradeManager] Tick error:", err.message);
   }
 }
 
-/**
- * Percentage-based trailing profit booking
- */
-function handleTrailingTarget({ trade, symboltoken }) {
-  if (!trade) return;
-  if (trade.trade_status !== "running") return;
-  if (trade.target == null) return;
-  if (trade.highest_profit <= 0) return;
+// All tick-driven management, in execution order. Amounts are total-position
+// PnL in rupees. BFO and NFO use the same rules and thresholds.
+function manageRunningTrade(trade, symboltoken) {
+  const tradeIdentifier = trade.orderid || symboltoken;
 
-  // Optional noise filter
-  // if (trade.highest_profit < 500) return;
+  if (trade.profit_loss > (trade.highest_profit || 0)) {
+    updateTrade(tradeIdentifier, { highest_profit: trade.profit_loss }); // Update peak PnL
+  }
 
-  const normalize = (v) => Math.round(v * 100) / 100;
+  const profitRupees = Number(trade.profit_loss || 0);
+  const stopLossRupees = Number(trade.stop_loss ?? 800);
+  const reachedExchangePeak = (trade.exchange === "BFO" || trade.exchange === "NFO") &&
+    trade.highest_profit > 1800;
 
+
+  // Stop-loss exit also tightens the stored SL and starts the search cooldown.
+  if (profitRupees <= -stopLossRupees) {
+    console.log(`🚨 ${symboltoken} hit stop-loss | PnL: ₹${profitRupees}`);
+    requestClose(tradeIdentifier); //stop loss
+    updateTrade(tradeIdentifier, { stop_loss: 10 });
+    startSearchCooldown();
+    return;
+  }
+
+  // A take-profit amount is a pullback floor, activated only after a higher peak.
+  if (reachedExchangePeak) {
+    updateTrade(tradeIdentifier, { take_profit: 950 });
+  }
+  const takeProfitRupees = trade.take_profit == null || trade.take_profit === ""
+    ? null : Number(trade.take_profit);
+  if (takeProfitRupees !== null && Number.isFinite(takeProfitRupees) &&
+      trade.highest_profit > takeProfitRupees && profitRupees <= takeProfitRupees) {
+    console.log(`🎯 ${symboltoken} hit take-profit | PnL: ₹${profitRupees} | Target: ₹${takeProfitRupees}`);
+    requestClose(tradeIdentifier); //take profit
+    return;
+  }
+
+
+
+  // Tighten a larger loss allowance to -800. Never widen a tighter stop or
+  // override a manual button selection, even after new peaks above 850.
+  if (trade.highest_profit > 850 &&
+      stopLossRupees > 800 && !trade.stop_loss_manual) {
+    console.log(`🔒 Resetting stop-loss for ${symboltoken} to ₹800`);
+    updateTrade(tradeIdentifier, { stop_loss: 800 });
+  }
+
+  // Existing peak exit is immediate; it does not wait for the pullback floor.
+  // Preserve its submission sequence separately from the guarded exits above.
+  if (reachedExchangePeak) {
+    console.log(`🔒 Tightening stop-loss for ${symboltoken} to ₹10`);
+    updateTrade(tradeIdentifier, { stop_loss: 10 });
+    closeTrade(tradeIdentifier);
+  }
+
+  // Percentage trailing exit uses the retained fraction of peak PnL, rounded
+  // to two decimals before comparison. target_Price is an existing client field.
+  if (trade.trade_status !== "running" || trade.target == null || trade.highest_profit <= 0) return;
   const targetPercent = Number(trade.target);
   if (Number.isNaN(targetPercent) || targetPercent <= 0) return;
 
-  const targetPrice = normalize((trade.highest_profit * targetPercent) / 100);
-  updateTrade(symboltoken, { target_Price: targetPrice });
-
-  const currentProfit = normalize(trade.profit_loss);
-
-  if (currentProfit > targetPrice) return;
+  const targetRupees = roundRupees((trade.highest_profit * targetPercent) / 100);
+  updateTrade(tradeIdentifier, { target_Price: targetRupees });
+  const roundedProfitRupees = roundRupees(trade.profit_loss);
+  if (roundedProfitRupees > targetRupees) return;
 
   console.log(
     `🎯 Trailing target hit | ${symboltoken} | ` +
-      `Highest: ₹${trade.highest_profit}, ` +
-      `Current: ₹${currentProfit}, ` +
-      `Target (${targetPercent}%): ₹${targetPrice}`,
+    `Highest: ₹${trade.highest_profit}, Current: ₹${roundedProfitRupees}, ` +
+    `Target (${targetPercent}%): ₹${targetRupees}`,
   );
+  requestClose(tradeIdentifier);
+}
 
+function roundRupees(value) {
+  return Math.round(value * 100) / 100;
+}
+
+function requestClose(symboltoken) {
   updateTrade(symboltoken, { trade_status: "closing" });
   closeTrade(symboltoken);
 }
 
-/**
- * Handle order updates from broker
- */
+function currentOrders(trade) {
+  return Array.isArray(trade?.currentOrder) ? trade.currentOrder
+    : trade?.currentOrder ? [trade.currentOrder] : [];
+}
+
+function findExitTrade(order, symboltoken) {
+  const trades = getTrades();
+  const tracked = trades.find(trade => currentOrders(trade).some(current =>
+    current.transactiontype === "SELL" && String(current.orderid) === String(order.orderid)));
+  if (tracked) return tracked;
+  // Broker-app sells have no parent-entry ID. Attach only when unambiguous.
+  const candidates = trades.filter(trade =>
+    ["running", "closing"].includes(trade.trade_status) && String(trade.symboltoken) === symboltoken &&
+    (!order.exchange || trade.exchange === order.exchange) &&
+    (!order.producttype || trade.producttype === order.producttype));
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
+// Broker order lifecycle: import entries, apply fills, and synchronize exit orders.
 function handleOrderUpdate(order) {
   try {
     if (!order) return;
 
     const symboltoken = normalizeSymbolToken(order.symboltoken);
     const status = normalizeStatus(order.orderstatus || order.status);
-    const txnType = normalizeTransactionType(order.transactiontype);
+    const transactionType = normalizeTransactionType(order.transactiontype);
 
     if (!symboltoken || !status) return;
+    if (transactionType === "SELL" && !order.orderid) return;
 
     // Broker app entries do not pass through our placeOrder controller.
     // Identify entries by order ID so repeats cannot create or reopen trades.
     let entryTrade = order.orderid && getTrades().find(
       trade => String(trade.orderid) === String(order.orderid),
     );
-    if (txnType === "BUY") {
+    if (transactionType === "BUY") {
       if (!order.orderid) return;
       if (!entryTrade) {
         if (!order.tradingsymbol || !order.exchange ||
@@ -229,7 +201,7 @@ function handleOrderUpdate(order) {
         entryTrade = addTrade({
           ...order,
           symboltoken,
-          transactiontype: txnType,
+          transactiontype: transactionType,
           buy_price: Number(order.averageprice) || Number(order.price) || 0,
           stop_loss: 2000,
           trade_status: status === "complete" ? "running" : status,
@@ -242,78 +214,81 @@ function handleOrderUpdate(order) {
 
     console.log(`📦 Order update: ${symboltoken} → ${status}`);
 
-    const exitTrade = txnType === "SELL" && getTrades().find(trade =>
-      (Array.isArray(trade.currentOrder) ? trade.currentOrder : []).some(current =>
-        String(current.orderid) === String(order.orderid)));
+    const exitTrade = transactionType === "SELL" && findExitTrade(order, symboltoken);
+    if (transactionType === "SELL" && !exitTrade) {
+      console.warn(`Cannot identify a unique position for sell order ${order.orderid} (${symboltoken})`);
+      return;
+    }
+    if (exitTrade?.trade_status === "closed" && status !== "complete") return;
+    const previousExit = exitTrade && currentOrders(exitTrade).find(current =>
+      String(current.orderid) === String(order.orderid));
+    const previousStatus = normalizeStatus(previousExit?.orderstatus || previousExit?.status);
+    if (["complete", "cancelled", "rejected"].includes(previousStatus) &&
+        !["complete", "cancelled", "rejected"].includes(status)) return;
     const updates = {};
-    if (txnType === "BUY" && order.ordertag === "Traderobot") {
+    if (transactionType === "BUY" && order.ordertag === "Traderobot") {
       updates.ordertag = "Traderobot";
       updates.order_source = "Traderobot";
     }
 
     if (status === "complete") {
-      if (txnType === "BUY") {
+      if (transactionType === "BUY") {
         updates.trade_status = "running";
         updates.buy_price = order.averageprice || 0;
         updates.quantity = order.quantity || 0;
         if (order.producttype) updates.producttype = order.producttype;
         if (order.variety) updates.variety = order.variety;
         if (order.duration) updates.duration = order.duration;
-      } else if (txnType === "SELL") {
+      } else if (transactionType === "SELL") {
         updates.trade_status = "closed";
-        // updates.stop_loss = 10;
         updates.sell_price = order.averageprice || 0;
+        if (exitTrade) {
+          updates.close_order_state = "complete";
+          updates.currentOrder = currentOrders(exitTrade).map(current =>
+            String(current.orderid) === String(order.orderid) ? { ...current, ...order, status } : current);
+        }
         if (!exitTrade) setPnL(symboltoken, order.averageprice);
         else updates.profit_loss = Number(((Number(order.averageprice) - Number(exitTrade.buy_price)) * Number(order.quantity)).toFixed(2));
       }
     } else if (["cancelled", "rejected"].includes(status)) {
-      if (txnType === "SELL") {
+      if (transactionType === "SELL") {
         // Cancelling an exit order does not close the position, but it must
         // stop appearing as an actionable pending order after reconciliation.
-        const trade = getActiveTrades().find(t => t.symboltoken === symboltoken);
+        const trade = exitTrade || getActiveTrades().find(t => t.symboltoken === symboltoken);
         const orders = Array.isArray(trade?.currentOrder) ? trade.currentOrder : trade?.currentOrder ? [trade.currentOrder] : [];
         updates.currentOrder = orders.map(current =>
           String(current.orderid) === String(order.orderid)
             ? { ...current, ...order, status }
             : current
         );
+        if (trade?.trade_status === "closing" && exitTrade) {
+          updates.trade_status = "running";
+          updates.close_order_state = status;
+        }
       } else {
         updates.trade_status = status;
-        console.log(`⚠️ CANCELL order ${status} — skipping close.`);
+        console.log(`⚠️ Entry order ${status} — skipping close.`);
       }
     } else {
-      if (txnType === "SELL") {
-        console.log(
-          `🕒 SELL order pending (${status}) — adding to currentOrder...`,
-        );
+      if (transactionType === "SELL") {
+        const orders = currentOrders(exitTrade);
+        const existing = orders.find(current => String(current.orderid) === String(order.orderid));
+        const sell = {
+          ...existing, ...order,
+          orderid: order.orderid, transactiontype: "SELL", status,
+          ordertag: order.ordertag || existing?.ordertag || "",
+          order_source: order.ordertag === "Traderobot" || existing?.order_source === "Traderobot"
+            ? "Traderobot" : "angelone",
+          price: order.price ?? existing?.price ?? 0,
+          quantity: order.quantity || existing?.quantity || 1,
+          triggerprice: order.triggerprice ?? existing?.triggerprice ?? 0,
+          variety: order.variety || existing?.variety || exitTrade.variety || "NORMAL",
+          updatetime: order.updatetime || new Date().toISOString(),
+        };
+        updates.currentOrder = existing
+          ? orders.map(current => String(current.orderid) === String(order.orderid) ? sell : current)
+          : [...orders.filter(current => current.transactiontype === "SELL"), sell];
 
-        // 🔍 Find the existing running trade for this token
-        const runningTrade = getActiveTrades().find(
-          (t) => t.symboltoken === symboltoken && t.trade_status === "running",
-        );
-
-        if (runningTrade) {
-          updateTrade(symboltoken, {
-            currentOrder: [
-              {
-                orderid: order.orderid,
-                transactiontype: "SELL",
-                ordertag: order.ordertag || "",
-                order_source: order.ordertag === "Traderobot" ? "Traderobot" : "angelone",
-                price: order.price || 0,
-                quantity: order.quantity || 1,
-                status,
-                triggerprice: order.triggerprice || 0,
-                updatetime: order.updatetime || new Date().toISOString(),
-              },
-            ],
-          });
-          console.log(`✅ Updated currentOrder for ${symboltoken} (${status})`);
-        } else {
-          console.warn(
-            `⚠️ No running trade found for SELL ${symboltoken}, storing as pending.`,
-          );
-        }
       } else {
         updates.trade_status = status;
       }
@@ -323,18 +298,14 @@ function handleOrderUpdate(order) {
       updateTrade(entryTrade?.orderid || exitTrade?.orderid || symboltoken, updates);
     }
 
-    if (txnType === "BUY" && status === "complete" && entryTrade) {
-      // This service only reverses broker-confirmed external BUY executions.
-      void exitExternalBuy(entryTrade);
-    }
+    // Broker-app BUY fills remain running and are managed by handleTick using
+    // the same SL, take-profit and trailing rules as other tracked positions.
 
     if (updates.trade_status)
       console.log(
         `✅ ${symboltoken} trade → ${updates.trade_status.toUpperCase()}`,
       );
 
-    // Optional: keep this for debugging
-    // console.log("📊 Current trades:", getTrades());
   } catch (err) {
     console.error("❌ [TradeManager] Order update error:", err.message);
   }

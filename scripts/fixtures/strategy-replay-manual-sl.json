@@ -1,0 +1,1295 @@
+{
+  "NSE:peak": [
+    {
+      "price": 100,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": 0,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 185,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 850,
+        "profit_loss": 850,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 185.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 850.01,
+        "profit_loss": 850.01,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 280,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1800,
+        "profit_loss": 1800,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 280.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1800.01,
+        "profit_loss": 1800.01,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 295,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1950,
+        "profit_loss": 1950,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 195,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1950,
+        "profit_loss": 950,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 20,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1950,
+        "profit_loss": -800,
+        "stop_loss": 10
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ],
+        [
+          "update",
+          "123",
+          {
+            "stop_loss": 10
+          }
+        ],
+        [
+          "cooldown"
+        ]
+      ]
+    }
+  ],
+  "NSE:floor": [
+    {
+      "price": 150,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 500,
+        "profit_loss": 500,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": []
+    },
+    {
+      "price": 160,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 600,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": []
+    },
+    {
+      "price": 150,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 500,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 140,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 400,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": []
+    }
+  ],
+  "NSE:stop": [
+    {
+      "price": 20.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": -799.99,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 20,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": -800,
+        "stop_loss": 10
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ],
+        [
+          "update",
+          "123",
+          {
+            "stop_loss": 10
+          }
+        ],
+        [
+          "cooldown"
+        ]
+      ]
+    },
+    {
+      "price": 19,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": -810,
+        "stop_loss": 10
+      },
+      "actions": []
+    }
+  ],
+  "NSE:trailing": [
+    {
+      "price": 160,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 600,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "target_Price": 420
+          }
+        ]
+      ]
+    },
+    {
+      "price": 142.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 420.01,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "target_Price": 420
+          }
+        ]
+      ]
+    },
+    {
+      "price": 142,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 420,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "target_Price": 420
+          }
+        ],
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 140,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 400,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": []
+    }
+  ],
+  "NFO:peak": [
+    {
+      "price": 100,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": 0,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 185,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 850,
+        "profit_loss": 850,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 185.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 850.01,
+        "profit_loss": 850.01,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 280,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1800,
+        "profit_loss": 1800,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 280.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1800.01,
+        "profit_loss": 1800.01,
+        "stop_loss": 10,
+        "take_profit": 950
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "take_profit": 950
+          }
+        ],
+        [
+          "update",
+          "123",
+          {
+            "stop_loss": 10
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 295,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1950,
+        "profit_loss": 1950,
+        "stop_loss": 10,
+        "take_profit": 950
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "take_profit": 950
+          }
+        ],
+        [
+          "update",
+          "123",
+          {
+            "stop_loss": 10
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 195,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1950,
+        "profit_loss": 950,
+        "stop_loss": 10,
+        "take_profit": 950
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "take_profit": 950
+          }
+        ],
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 20,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1950,
+        "profit_loss": -800,
+        "stop_loss": 10,
+        "take_profit": 950
+      },
+      "actions": []
+    }
+  ],
+  "NFO:floor": [
+    {
+      "price": 150,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 500,
+        "profit_loss": 500,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": []
+    },
+    {
+      "price": 160,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 600,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": []
+    },
+    {
+      "price": 150,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 500,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 140,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 400,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": []
+    }
+  ],
+  "NFO:stop": [
+    {
+      "price": 20.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": -799.99,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 20,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": -800,
+        "stop_loss": 10
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ],
+        [
+          "update",
+          "123",
+          {
+            "stop_loss": 10
+          }
+        ],
+        [
+          "cooldown"
+        ]
+      ]
+    },
+    {
+      "price": 19,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": -810,
+        "stop_loss": 10
+      },
+      "actions": []
+    }
+  ],
+  "NFO:trailing": [
+    {
+      "price": 160,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 600,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "target_Price": 420
+          }
+        ]
+      ]
+    },
+    {
+      "price": 142.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 420.01,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "target_Price": 420
+          }
+        ]
+      ]
+    },
+    {
+      "price": 142,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 420,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "target_Price": 420
+          }
+        ],
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 140,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 400,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": []
+    }
+  ],
+  "BFO:peak": [
+    {
+      "price": 100,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": 0,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 185,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 850,
+        "profit_loss": 850,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 185.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 850.01,
+        "profit_loss": 850.01,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 280,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1800,
+        "profit_loss": 1800,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 280.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1800.01,
+        "profit_loss": 1800.01,
+        "stop_loss": 10,
+        "take_profit": 950
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "take_profit": 950
+          }
+        ],
+        [
+          "update",
+          "123",
+          {
+            "stop_loss": 10
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 295,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1950,
+        "profit_loss": 1950,
+        "stop_loss": 10,
+        "take_profit": 950
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "take_profit": 950
+          }
+        ],
+        [
+          "update",
+          "123",
+          {
+            "stop_loss": 10
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 195,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1950,
+        "profit_loss": 950,
+        "stop_loss": 10,
+        "take_profit": 950
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "take_profit": 950
+          }
+        ],
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 20,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 1950,
+        "profit_loss": -800,
+        "stop_loss": 10,
+        "take_profit": 950
+      },
+      "actions": []
+    }
+  ],
+  "BFO:floor": [
+    {
+      "price": 150,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 500,
+        "profit_loss": 500,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": []
+    },
+    {
+      "price": 160,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 600,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": []
+    },
+    {
+      "price": 150,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 500,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 140,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 400,
+        "stop_loss": 800,
+        "take_profit": 500
+      },
+      "actions": []
+    }
+  ],
+  "BFO:stop": [
+    {
+      "price": 20.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": -799.99,
+        "stop_loss": 800
+      },
+      "actions": []
+    },
+    {
+      "price": 20,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": -800,
+        "stop_loss": 10
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ],
+        [
+          "update",
+          "123",
+          {
+            "stop_loss": 10
+          }
+        ],
+        [
+          "cooldown"
+        ]
+      ]
+    },
+    {
+      "price": 19,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": -810,
+        "stop_loss": 10
+      },
+      "actions": []
+    }
+  ],
+  "BFO:trailing": [
+    {
+      "price": 160,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 600,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "target_Price": 420
+          }
+        ]
+      ]
+    },
+    {
+      "price": 142.001,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 420.01,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "target_Price": 420
+          }
+        ]
+      ]
+    },
+    {
+      "price": 142,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 420,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "target_Price": 420
+          }
+        ],
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ]
+      ]
+    },
+    {
+      "price": 140,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "BFO",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 600,
+        "profit_loss": 400,
+        "stop_loss": 800,
+        "target": 70,
+        "target_Price": 420
+      },
+      "actions": []
+    }
+  ],
+  "defaults": [
+    {
+      "price": 0,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": 0,
+        "stop_loss": 0,
+        "take_profit": ""
+      },
+      "actions": []
+    },
+    {
+      "price": -1,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "running",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": 0,
+        "stop_loss": 0,
+        "take_profit": ""
+      },
+      "actions": []
+    },
+    {
+      "price": 100,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": 0,
+        "stop_loss": 10,
+        "take_profit": ""
+      },
+      "actions": [
+        [
+          "update",
+          "123",
+          {
+            "trade_status": "closing"
+          }
+        ],
+        [
+          "close",
+          "123"
+        ],
+        [
+          "update",
+          "123",
+          {
+            "stop_loss": 10
+          }
+        ],
+        [
+          "cooldown"
+        ]
+      ]
+    },
+    {
+      "price": 20,
+      "trade": {
+        "symboltoken": "123",
+        "exchange": "NSE",
+        "trade_status": "closing",
+        "buy_price": 100,
+        "quantity": 10,
+        "highest_profit": 0,
+        "profit_loss": -800,
+        "stop_loss": 10,
+        "take_profit": ""
+      },
+      "actions": []
+    }
+  ]
+}

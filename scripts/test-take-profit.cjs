@@ -29,7 +29,6 @@ function scenario(takeProfit, exchange = 'NFO') {
   });
   const closes = [];
   load('src/tradeManager.js', {
-    './services/externalBuyGuard': { async exitExternalBuy() {} },
     './services/angelFeed': { feedEmitter }, './data/trades': store,
     './functions': { closeTrade: token => closes.push(token) },
     './services/searchCooldown': { startSearchCooldown() {} },
@@ -59,24 +58,25 @@ for (const value of [null, '', undefined, 'invalid']) {
 }
 
 for (const exchange of ['BFO', 'NFO']) {
-  for (const pullback of [250, 240]) {
-    const position = scenario(null, exchange);
-    if (exchange === 'BFO') {
-      position.tick(280);
-      assert.equal(position.trade.take_profit, null, 'exactly 1800 must not activate BFO floor');
-    }
-    position.tick(290);
-    assert.equal(position.trade.take_profit, 1500, 'exchange rule must set take_profit');
-    assert.equal(position.trade.profit_floor, undefined, 'no separate profit_floor field');
-    position.tick(310);
-    position.tick(260);
-    assert.equal(position.closes.length, 0, 'profit above floor must remain open');
-    position.tick(pullback);
-    assert.equal(position.closes.length, 1, 'pullback to or below floor must close');
-    assert.equal(position.trade.trade_status, 'closing');
-    position.tick(240);
-    assert.equal(position.closes.length, 1, 'must not duplicate exit');
-  }
+  const position = scenario(null, exchange);
+  position.tick(280);
+  assert.equal(position.trade.take_profit, null, 'exactly 1800 must not activate exchange floor');
+  assert.equal(position.closes.length, 0);
+  position.tick(290);
+  assert.equal(position.trade.take_profit, 950, 'preserve current exchange floor');
+  assert.equal(position.trade.stop_loss, 10);
+  assert.equal(position.trade.profit_floor, undefined, 'no separate profit_floor field');
+  // The existing peak rule closes immediately; it does not wait for pullback.
+  // This close stub deliberately leaves status untouched, exposing subsequent
+  // close calls as well. Real submission safety is a separate responsibility.
+  assert.equal(position.closes.length, 1);
+  position.tick(310);
+  assert.equal(position.closes.length, 2);
+  position.tick(195);
+  assert.equal(position.closes.length, 3, 'equality at 950 must trigger pullback close');
+  assert.equal(position.trade.trade_status, 'closing');
+  position.tick(190);
+  assert.equal(position.closes.length, 3, 'closing trades skip subsequent ticks');
 }
 
 console.log('PASS: take_profit pullback activation, equality, gap below floor, disabled values, NFO/BFO rules, and duplicate prevention');

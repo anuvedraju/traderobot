@@ -83,6 +83,12 @@ exports.placeOrder = async (req, res) => {
       return;
     }
 
+    if (String(transactiontype).toUpperCase() === "SELL" && req.body.entry_orderid != null) {
+      const entry = getTrades().find(trade => String(trade.orderid) === String(req.body.entry_orderid) &&
+        String(trade.symboltoken) === String(symboltoken) && trade.exchange === exchange &&
+        ["running", "closing"].includes(trade.trade_status));
+      if (!entry) return sendError(res, "Selected entry is not an active matching position", "Sell validation:", 400);
+    }
     const smartApi = getSmartApi();
 
     let orderParams = {
@@ -114,6 +120,7 @@ exports.placeOrder = async (req, res) => {
       exchange: orderParams.exchange,
       transactiontype: orderParams.transactiontype,
       orderid: getAngelOrderId(response),
+      entry_orderid: req.body.entry_orderid,
       ordertag: "Traderobot",
       order_source: "Traderobot",
       producttype: orderParams.producttype,
@@ -121,7 +128,7 @@ exports.placeOrder = async (req, res) => {
       duration: orderParams.duration,
       buy_price: orderParams.price,
       quantity: orderParams.quantity,
-      stop_loss: Number(stoploss) || 800,
+      stop_loss: stoploss === 0 || stoploss === "0" ? 0 : Number(stoploss) || 800,
       take_profit,
       trail: "50%",
       trade_status: "pending",
@@ -289,10 +296,14 @@ exports.getAllOrders = async (req, res) => {
     const response = await smartApi.getOrderBook();
 
     const localOrders = getTrades().flatMap(trade => [trade, ...(Array.isArray(trade.currentOrder) ? trade.currentOrder : [])]);
+    // Build attribution once rather than scanning all local entries for every
+    // broker order. Preserve string ID matching, including numeric broker IDs.
+    const traderobotOrderIds = new Set(localOrders
+      .filter(local => local.order_source === "Traderobot")
+      .map(local => String(local.orderid)));
     const orders = (response?.data || []).map(order => ({
       ...order,
-      order_source: order.ordertag === "Traderobot" || localOrders.some(local =>
-        String(local.orderid) === String(order.orderid) && local.order_source === "Traderobot")
+      order_source: order.ordertag === "Traderobot" || traderobotOrderIds.has(String(order.orderid))
         ? "Traderobot" : "angelone",
     }));
     return sendSuccess(res, { count: orders.length, data: orders });

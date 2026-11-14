@@ -4,18 +4,20 @@ const path = require("path");
 const { getSearchCooldownRemainingMs } = require("../services/searchCooldown");
 
 const CACHE_PATH = path.join(__dirname, "../data/scripmaster.json");
+let cachedAt = 0;
 let cachedData = null; // in-memory cache
 
 // ✅ Load and cache the scrip master (once per 24 hrs)
 async function loadScripMaster() {
   try {
-    if (cachedData) return cachedData;
+    if (cachedData && Date.now() - cachedAt < 86400000) return cachedData;
 
     if (fs.existsSync(CACHE_PATH)) {
       const ageHrs = (Date.now() - fs.statSync(CACHE_PATH).mtimeMs) / 36e5;
       if (ageHrs < 24) {
         console.log("📦 Using cached ScripMaster");
         cachedData = JSON.parse(fs.readFileSync(CACHE_PATH, "utf-8"));
+        cachedAt = fs.statSync(CACHE_PATH).mtimeMs;
         return cachedData;
       }
     }
@@ -28,6 +30,7 @@ async function loadScripMaster() {
     fs.mkdirSync(path.dirname(CACHE_PATH), { recursive: true });
     fs.writeFileSync(CACHE_PATH, JSON.stringify(data));
     cachedData = data;
+    cachedAt = Date.now();
     console.log("✅ Cached ScripMaster successfully!");
     return data;
   } catch (err) {
@@ -141,3 +144,5 @@ exports.searchSymbol = async (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 };
+
+exports.loadScripMaster = loadScripMaster;

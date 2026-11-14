@@ -23,4 +23,12 @@ app.use("/api/search", requireFrontendApiKey, searchRoutes);
 app.use("/api/trades", requireFrontendApiKey, tradesRoutes);
 app.use("/api/positions", requireFrontendApiKey, positionRoutes);
 
+// Keep authenticated Telegram routes visible while its optional runtime starts or fails.
+try {
+  app.use("/api/plugins/telegram", require("./plugins/telegramSignals/pluginGateway").gateway(app));
+} catch (_) {
+  app.use("/api/plugins/telegram", requireFrontendApiKey, (req, res) =>
+    res.status(503).json({ error: "Telegram Signals unavailable; check plugin installation." }));
+}
+
 module.exports = app;

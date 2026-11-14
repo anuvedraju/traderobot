@@ -37,6 +37,17 @@ async function startServer() {
       }
     });
 
+    // Telegram startup may wait for a crashed process's lease to expire.
+    // It must not delay broker login or existing position management.
+    const telegramUnavailable = error => {
+      try { require("./src/plugins/telegramSignals/pluginGateway").markUnavailable(app, error); } catch (_) {}
+      console.error("Telegram Signals unavailable; existing trading remains active");
+    };
+    try {
+      const telegramPlugin = require("./src/plugins/telegramSignals");
+      Promise.resolve(telegramPlugin.initialize({ app, io })).catch(telegramUnavailable);
+    } catch (error) { telegramUnavailable(error); }
+
     // 2️⃣ Auto-login SmartAPI
     const loginData = await autoLogin();
     const { jwtToken, feedToken } = loginData?.data || {};

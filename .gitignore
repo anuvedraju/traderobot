@@ -145,3 +145,7 @@ vite.config.ts.timestamp-*
 
 # Runtime duplicate protection for external-buy exits
 src/data/external-buy-exits.json*
+
+# Private Telegram runtime state
+var/
+*.session

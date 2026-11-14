@@ -67,11 +67,19 @@ function initSocketServer(httpServer) {
     // 🔔 SUBSCRIBE / UNSUBSCRIBE LOGIC
     // ==============================
 
-    socket.on("subscribe", (token, exchange) => {
+    // Track consumers on the shared connection so closing a Telegram proposal
+    // cannot remove another panel's subscription to the same instrument.
+    const subscriptionConsumers = new Map();
+    const consumerKey = value => value == null ? "legacy" :
+      typeof value === "string" && value.length > 0 && value.length <= 128 ? value : null;
+    socket.on("subscribe", (token, exchange, consumerId) => {
       if (!token) return;
       const tokenStr = normalizeToken(token);
       if (!tokenStr) return;
       const exchangeName = normalizeExchange(exchange);
+      const consumer = consumerKey(consumerId); if (!consumer) return;
+      if (!subscriptionConsumers.has(tokenStr)) subscriptionConsumers.set(tokenStr,new Set());
+      subscriptionConsumers.get(tokenStr).add(consumer);
 
       socket.join(tokenStr);
       console.log(`📩 ${socket.id} subscribed → ${tokenStr} [${exchangeName}]`);
@@ -89,11 +97,18 @@ function initSocketServer(httpServer) {
       sendFeedStatus(socket);
     });
 
-    socket.on("unsubscribe", (token, exchange) => {
+    socket.on("unsubscribe", (token, exchange, consumerId) => {
       if (!token) return;
       const tokenStr = normalizeToken(token);
       if (!tokenStr) return;
       const exchangeName = activeSubscriptions.get(tokenStr) || normalizeExchange(exchange);
+      const consumer = consumerKey(consumerId); if (!consumer) return;
+      const consumers = subscriptionConsumers.get(tokenStr);
+      if (consumers) {
+        consumers.delete(consumer);
+        if (consumers.size) return;
+        subscriptionConsumers.delete(tokenStr);
+      } else if (consumerId != null) return;
 
       socket.leave(tokenStr);
       console.log(`📤 ${socket.id} unsubscribed → ${tokenStr} [${exchangeName}]`);
@@ -188,6 +203,7 @@ function initSocketServer(httpServer) {
     socket.on("getFeedStatus", () => sendFeedStatus(socket));
 
     socket.on("disconnect", (reason) => {
+      subscriptionConsumers.clear();
       console.log(`❌ Disconnected → ${socket.id} (${reason})`);
 
       // Cleanup unsubscribed rooms

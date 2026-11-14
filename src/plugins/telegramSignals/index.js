@@ -1,0 +1,69 @@
+const crypto = require("crypto");
+const { SignalStore } = require("./signalStore");
+const { InstrumentResolver } = require("./instrumentResolver");
+const { TelegramListener } = require("./telegramClient");
+const { SignalManager } = require("./signalManager");
+const { createRoutes } = require("./signalRoutes");
+const { TelegramSetup } = require("./telegramSetup");
+const { createSetupRoutes } = require("./telegramSetupRoutes");
+const { bindSocket } = require("./signalSocket");
+const { acquireLease } = require("./pluginLease");
+const { markUnavailable } = require("./pluginGateway");
+let instance;
+let initializing;
+async function boot({ app, io, instrumentService, database } = {}) {
+  app.locals.telegramSignals = { ready: false };
+  let store, owner, manager, setup, socket, heartbeat, heartbeatError;
+  try {
+    store = database || new SignalStore(process.env.TELEGRAM_DATABASE_FILE || undefined);
+    owner = crypto.randomUUID();
+    await acquireLease(store, owner);
+    manager = new SignalManager({ store, resolver: instrumentService || new InstrumentResolver(), listener: new TelegramListener() });
+    manager.assertOwnership = () => store.lease(owner);
+    setup = new TelegramSetup({ manager });
+    heartbeat = setInterval(() => {
+      try { store.lease(owner); }
+      catch (error) {
+        heartbeatError = error; clearInterval(heartbeat); markUnavailable(app, error);
+        manager.disable().catch(() => {}); setup.shutdown().catch(() => {}); return;
+      }
+      manager.tick().catch(() => {});
+    }, 1000); heartbeat.unref();
+    await manager.initialize();
+    if (heartbeatError) throw heartbeatError;
+    manager.assertOwnership();
+    socket = bindSocket(io, manager); manager.emit = socket.emit;
+    app.use("/api/plugins/telegram/setup", createSetupRoutes(setup));
+    app.use("/api/plugins/telegram", createRoutes(manager));
+    instance = {
+      async enable() { return manager.updateSettings({ enabled: true }); },
+      async disable() { return manager.updateSettings({ enabled: false }); },
+      getStatus: () => manager.status(),
+      async shutdown() {
+        app.locals.telegramSignals = { ready: false, error: "Telegram Signals has shut down." };
+        manager.closed = true; clearInterval(heartbeat); await setup.shutdown(); await manager.queue; await manager.disable();
+        while (manager.busy) await new Promise(resolve => setTimeout(resolve, 25));
+        socket.close(); store.releaseLease(owner);
+        // Process-final: keep the store open for requests already in progress.
+      },
+      manager,
+    };
+    app.locals.telegramSignals = { ready: true };
+    return instance;
+  } catch (error) {
+    clearInterval(heartbeat);
+    if (manager) { manager.closed = true; await manager.disable().catch(() => {}); }
+    if (setup) await setup.shutdown().catch(() => {});
+    socket?.close();
+    if (store) { try { store.releaseLease(owner); store.db.close(); } catch (_) { /* Do not log runtime data. */ } }
+    markUnavailable(app, error); throw error;
+  }
+}
+function initialize(options) {
+  if (instance) return Promise.resolve(instance);
+  if (initializing) return initializing;
+  initializing = boot(options).finally(() => { initializing = null; });
+  return initializing;
+}
+module.exports = { initialize, enable: () => instance.enable(), disable: () => instance.disable(),
+  getManager: () => instance?.manager, getStatus: () => instance?.getStatus(), shutdown: () => instance?.shutdown() };

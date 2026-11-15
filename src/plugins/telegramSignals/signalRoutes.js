@@ -9,6 +9,8 @@ function createRoutes(manager) {
     if (++count>240) return res.status(429).json({ error:"Telegram API rate limit exceeded" }); next();
   });
   const handle = fn => async (req,res) => { try { res.json(await fn(req)); } catch (err) { res.status(409).json({ error:err.message }); } };
+  router.post("/push-devices",handle(req => manager.push.register(req.body?.token)));
+  router.delete("/push-devices",handle(req => manager.push.unregister(req.body?.token)));
   router.get("/settings",handle(() => manager.store.settings()));
   router.put("/settings",handle(req => manager.updateSettings(req.body)));
   router.get("/status",handle(() => manager.status()));

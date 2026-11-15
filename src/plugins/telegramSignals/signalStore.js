@@ -35,7 +35,7 @@ class SignalStore {
   })(); }
   audit(id, action, data = {}) { this.db.prepare("INSERT INTO audit(signal,at,action,data) VALUES (?,?,?,?)").run(id, new Date().toISOString(), action, JSON.stringify(data)); }
   list() { return this.db.prepare("SELECT data FROM signals ORDER BY rowid DESC LIMIT 500").all().map(r => JSON.parse(r.data)); }
-  visibleList() { return this.db.prepare("SELECT data FROM signals WHERE status NOT IN ('REJECTED','RECEIVED','PARSED') AND json_extract(data, '$.dismissedAt') IS NULL ORDER BY rowid DESC LIMIT 500").all().map(r => JSON.parse(r.data)); }
+  visibleList() { return this.db.prepare("SELECT data FROM signals WHERE status NOT IN ('REJECTED','RECEIVED','PARSED','PARSE_FAILED') AND json_extract(data, '$.dismissedAt') IS NULL ORDER BY rowid DESC LIMIT 500").all().map(r => JSON.parse(r.data)).filter(s => require("./signalParser").parseSignal(s.rawMessage).status === "PARSED"); }
   reviewable() { return this.db.prepare("SELECT data FROM signals WHERE status IN ('PENDING_APPROVAL','NEEDS_REVIEW')").all().map(r => JSON.parse(r.data)); }
   interrupted() { return this.db.prepare("SELECT data FROM signals WHERE status IN ('RECEIVED','PARSED')").all().map(r => JSON.parse(r.data)); }
   active() { return this.db.prepare("SELECT data FROM signals WHERE status IN ('APPROVED','WAITING_FOR_ENTRY','ORDER_SUBMITTING','ORDER_SUBMITTED','EXECUTION_UNKNOWN','PARTIALLY_FILLED')").all().map(r => JSON.parse(r.data)); }

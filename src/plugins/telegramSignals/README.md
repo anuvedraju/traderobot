@@ -1,16 +1,16 @@
 # Telegram Trade Signals — prefilled Traderobot BUY forms
 
-This plugin reads calls from one verified Telegram channel/supergroup, parses them, resolves the configured expiry against the existing Angel One instrument master, and prepares a BUY form. **It is a placement shortcut, not a second risk or trade-management system.** Nothing is placed on message receipt.
+This plugin reads calls from up to 20 verified Telegram channels/supergroups, parses them, resolves the configured expiry against the existing Angel One instrument master, and prepares a BUY form. **It is a placement shortcut, not a second risk or trade-management system.** Nothing is placed on message receipt.
 
 ## User workflow
 
-1. Configure the Telegram account, verified numeric source ID and separate NIFTY/SENSEX expiry selectors. Enable receiving and save settings.
+1. Configure the Telegram account, verified numeric source IDs and separate NIFTY/BANKNIFTY/SENSEX expiry selectors. Enable receiving and save settings.
 2. A fresh call appears with the exact contract, symbol token, exchange, lot size, tick size and existing Traderobot order fields already filled.
 3. View live LTP ticks on the proposal and edit **lots** and **stop-loss amount** (default ₹2,000 total rupees per trade). The SL in the Telegram message is ignored. Zero stop-loss is accepted as in the existing app.
 4. Click **Place BUY order** for the signal-based order, or explicitly click **Buy at market** for immediate MARKET placement. The browser posts the exact body to **`POST /api/order/place`**, using the shared API client and existing API-key authentication.
 5. Traderobot's existing `orderController.placeOrder`, SmartAPI client, `addTrade`, order WebSocket/reconciliation and trade manager handle the placed order and its risk/SL/trailing/P&L lifecycle.
 
-The plugin does **not** estimate risk, impose max-risk/max-lot limits, add cost/slippage buffers, fetch quotes/depth, check margin or monitor entry triggers. Retired plugin risk settings and kill-switch values are ignored/removed when reading settings. The previous execution-adapter gate and separate approval endpoint have been removed. The existing Traderobot broker/order restrictions still apply naturally through its normal placement path.
+The plugin does **not** estimate risk, impose max-risk/max-lot limits, add cost/slippage buffers, gate orders on quotes/depth, check margin or monitor entry triggers. Retired plugin risk settings and kill-switch values are ignored/removed when reading settings. The previous execution-adapter gate and separate approval endpoint have been removed. The existing Traderobot broker/order restrictions still apply naturally through its normal placement path.
 
 ## Exact order format
 
@@ -92,7 +92,7 @@ Buy SENSEX 85000 PE
 Target 320/350
 ```
 
-SL is optional/audit-only. Missing or ambiguous entry, strike, option type or targets fail parsing; fields are not guessed. Instrument lookup requires a unique exact underlying/strike/type/expiry match, NFO for NIFTY or BFO for SENSEX, and dynamic valid lot/tick metadata. Expiry dates are selected independently from verified available instruments and snapshot into each form.
+SL is optional/audit-only when targets are provided; targets are optional when SL is provided. Missing or ambiguous entry, strike or option type fails parsing; fields are not guessed. Only a complete single BUY call is accepted (ABOVE price or price range, followed by SL and/or increasing slash-separated targets, with optional trailing +). Nonmatching chatter is ignored before database insertion. Previously stored nonmatching messages are hidden from proposal snapshots. Instrument lookup requires a unique exact underlying/strike/type/expiry match, NFO for NIFTY/BANKNIFTY or BFO for SENSEX, and dynamic valid lot/tick metadata. Expiry dates are selected independently from verified available instruments and snapshot into each form.
 
 ## Isolation, persistence and lifecycle
 
@@ -113,3 +113,13 @@ REST under `/api/plugins/telegram`: GET `settings`, `status`, `expiries`, `signa
 - Unknown placement: check Traderobot's existing orders; do not retry blindly or delete the database.
 
 Backend `npm test` mocks Telegram and Angel One. Tests call the real existing order controller with a mocked broker and verify exact BUY bodies, pending trade creation/SL transfer, duplicate-click exclusion, timeouts, rejection, source/expiry checks and process isolation. No real broker order is used in tests. Dashboard: `CI=true npm test -- --watchAll=false --runInBand --watchman=false`, then `npm run build`.
+
+## Multiple sources and notification orders
+
+Settings accept `telegramChannelIds`, an array of up to 20 distinct numeric IDs starting -100. Existing `telegramChannelId` settings migrate automatically and remain a first-source compatibility alias. `TELEGRAM_CHANNEL_IDS` supports comma-separated defaults. One Telegram connection subscribes to all verified sources, with source-scoped edit/delete invalidation. Removing a source blocks its pending forms. BANKNIFTY uses `bankniftyExpiry` and exact NFO contracts.
+
+Mobile settings provide Add group/Remove controls; dashboard settings accept one ID per line. Each configured group must be accessible to the connected Telegram account.
+
+Push alerts include signal entry, prepared order price, lots, quantity, stop-loss amount and a timestamped broker LTP snapshot (or LTP unavailable). Quote retrieval is bounded and does not block ingestion or change an order. Only ready version-2 forms receive the `proposal-orders` notification category. Its Place order and Buy at market buttons open the app and submit through the same authenticated `/api/order/place` endpoint after checking the latest proposal ID/status. They use the server-prepared lots and SL amount; tapping the notification body only opens review. The backend continues to enforce freshness, source membership, exact form/contract matching and the atomic submission claim. Orders are never retried automatically by the notification handler.
+
+Install a new mobile build and open it once to register notification categories; deploy the backend changes together. Verify expanded notification actions, price snapshots, foreground/background/cold-start launches and order results on a physical device.

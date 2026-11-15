@@ -3,6 +3,8 @@ class TelegramListener {
   constructor() { this.client = null; this.handlers = []; }
   async start(channelId, onMessage, onInvalidation, onStatus) {
     if (this.client) return;
+    const channels = [...new Set(Array.isArray(channelId) ? channelId : [channelId])];
+    if (!channels.length || channels.some(id=>typeof id!=='string'||!/^\-100\d+$/.test(id))) throw new Error('Configure Telegram group IDs');
     const { TelegramClient, utils } = require("telegram");
     const { StringSession } = require("telegram/sessions");
     const { NewMessage } = require("telegram/events");
@@ -20,16 +22,18 @@ class TelegramListener {
       onStatus("Connecting"); await client.connect();
       if (!await client.isUserAuthorized()) throw new Error("Backend Telegram authentication required");
       const dialogs = await client.getDialogs({ limit: 500 });
-      const entity = dialogs.find(d => d.entity && utils.getPeerId(d.entity).toString() === channelId)?.entity;
-      if (!entity || utils.getPeerId(entity).toString() !== channelId) throw new Error("Configured Telegram source could not be verified");
+      for (const id of channels) {
+        const entity = dialogs.find(d => d.entity && utils.getPeerId(d.entity).toString() === id)?.entity;
+        if (!entity) throw new Error("Configured Telegram source could not be verified");
+      }
       const safe = handler => event => Promise.resolve().then(() => handler(event)).catch(() => onStatus("Error"));
       // Include self-sent posts as well as incoming analyst posts in the verified source.
       const handlers = [
-        [safe(event => { if (event.chatId?.toString() !== channelId) return;
-          return onMessage({ telegramChatId: channelId, telegramMessageId: String(event.message.id),
-            rawMessage: event.message.message, receivedAt: new Date(event.message.date * 1000).toISOString() }); }), new NewMessage({ chats: [channelId] })],
-        [safe(event => { if (event.chatId?.toString() === channelId) return onInvalidation(channelId, [String(event.message.id)], "Telegram message edited"); }), new EditedMessage({ chats: [channelId] })],
-        [safe(event => { if (event.chatId?.toString() === channelId) return onInvalidation(channelId, event.deletedIds.map(String), "Telegram message withdrawn"); }), new DeletedMessage({})],
+        [safe(event => { if (!channels.includes(event.chatId?.toString())) return;
+          return onMessage({ telegramChatId: event.chatId.toString(), telegramMessageId: String(event.message.id),
+            rawMessage: event.message.message, receivedAt: new Date(event.message.date * 1000).toISOString() }); }), new NewMessage({ chats: channels })],
+        [safe(event => { if (channels.includes(event.chatId?.toString())) return onInvalidation(event.chatId.toString(), [String(event.message.id)], "Telegram message edited"); }), new EditedMessage({ chats: channels })],
+        [safe(event => { if (channels.includes(event.chatId?.toString())) return onInvalidation(event.chatId.toString(), event.deletedIds.map(String), "Telegram message withdrawn"); }), new DeletedMessage({})],
       ];
       // GramJS stringifies chat filters. Passing a Channel object becomes
       // "[object Object]", which fails outside its callback error handler.

@@ -18,14 +18,14 @@ class InstrumentResolver {
   }
   async expiries() {
     const rows = await this.master();
-    return Object.fromEntries(["NIFTY", "SENSEX"].map(name => [name, [...new Set(rows.filter(r =>
-      r.name === name && r.instrumenttype === "OPTIDX" && r.exch_seg === (name === "NIFTY" ? "NFO" : "BFO") &&
+    return Object.fromEntries(["NIFTY", "BANKNIFTY", "SENSEX"].map(name => [name, [...new Set(rows.filter(r =>
+      r.name === name && r.instrumenttype === "OPTIDX" && r.exch_seg === (name === "SENSEX" ? "BFO" : "NFO") &&
       /(?:CE|PE)$/.test(r.symbol || "")).map(r => expiryDate(r.expiry)).filter(d => d && d >= today()))].sort()]));
   }
   async resolve(signal, expiry) {
     if (!expiry || expiry < today()) throw new Error("Configure a valid, unexpired trading expiry");
     const rows = (await this.master()).filter(r => r.name === signal.underlying && r.instrumenttype === "OPTIDX" &&
-      r.exch_seg === (signal.underlying === "NIFTY" ? "NFO" : "BFO") && Number(r.strike) / 100 === signal.strike &&
+      r.exch_seg === (signal.underlying === "SENSEX" ? "BFO" : "NFO") && Number(r.strike) / 100 === signal.strike &&
       String(r.symbol).endsWith(signal.optionType) && expiryDate(r.expiry) === expiry);
     if (rows.length !== 1) throw new Error("Missing or ambiguous exact broker contract");
     const r = rows[0];

@@ -20,7 +20,7 @@ async function fixture(run, { failResolution = false } = {}) {
  const entity=new telegram.Api.Channel({id:bigInt('1234567890'),accessHash:bigInt(42),title:'Test source',photo:new telegram.Api.ChatPhotoEmpty(),date:0,broadcast:true});
  class FakeClient {
   constructor(){this.connected=true;}setLogLevel(){}async connect(){}async isUserAuthorized(){return true;}
-  async getDialogs(){return [{entity}];}
+  async getDialogs(){return [{entity},{entity:new telegram.Api.Channel({id:bigInt('9876543210'),accessHash:bigInt(43),title:'Second source',photo:new telegram.Api.ChatPhotoEmpty(),date:0,broadcast:true})}];}
   async getInputEntity(){lookups++;throw new Error('Unexpected entity resolution');}
   addEventHandler(callback,builder){assert.equal(builder.resolved,true,'builders resolve before subscribing');handlers.push({callback,builder});}
   removeEventHandler(callback){const i=handlers.findIndex(h=>h.callback===callback);if(i>=0)handlers.splice(i,1);}
@@ -74,5 +74,20 @@ test('synchronous and asynchronous message-handler failures become plugin Error 
   await assert.doesNotReject(handlers[0].callback({chatId:bigInt(channelId),message:{id:1,message:'test',date:Date.now()/1000}}));
   await assert.doesNotReject(handlers[1].callback({chatId:bigInt(channelId),message:{id:1}}));
   assert.equal(statuses.filter(s=>s==='Error').length,2);
+ });
+});
+
+test('multiple verified groups share one listener and preserve edit/delete source identity',async()=>{
+ await fixture(async({listener,handlers})=>{
+  const ids=[channelId,'-1009876543210'],messages=[],invalidations=[];
+  await listener.start(ids,m=>messages.push(m),(chat,ids)=>invalidations.push([chat,ids]),()=>{});
+  assert.deepEqual(handlers[0].builder.chats,ids);
+  for(const chat of ids){
+   await handlers[0].callback({chatId:bigInt(chat),message:{id:9,message:'Buy NIFTY 25150 PE above 168 SL 152',date:Date.now()/1000}});
+   await handlers[1].callback({chatId:bigInt(chat),message:{id:9}});
+   await handlers[2].callback({chatId:bigInt(chat),deletedIds:[9]});
+  }
+  assert.deepEqual(messages.map(m=>m.telegramChatId),ids);
+  assert.deepEqual(invalidations.map(v=>v[0]),[ids[0],ids[0],ids[1],ids[1]]);
  });
 });

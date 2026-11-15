@@ -1,6 +1,7 @@
 const {parseSignal}=require('./signalParser');
 const {fresh,validateSettings}=require('./signalValidator');
 const {buildOrderProposal,sameContract}=require('./orderProposal');
+const {channelIds,expiryKey}=require('./sources');
 const pending=['PENDING_APPROVAL','NEEDS_REVIEW'];
 const fingerprintOf=p=>JSON.stringify([p.underlying,p.strike,p.optionType,p.entryType,p.entryPrice,p.entryMin,p.entryMax,p.targets]);
 function brokerOrderId(body){let value=body;for(let i=0;i<5&&value;i++){if(value.orderid)return String(value.orderid);value=value.data;}return null;}
@@ -23,7 +24,7 @@ class SignalManager{
     if(this.store.settings().enabled)await this.enable();
   }
   async enable(){const generation=++this.generation;
-    try{await this.listener.start(this.store.settings().telegramChannelId,
+    try{await this.listener.start(channelIds(this.store.settings()),
       m=>generation===this.generation&&this.receive(m),(chat,ids,reason)=>generation===this.generation&&this.invalidate(chat,ids,reason),
       state=>{if(generation!==this.generation)return;if(state==='Connected')this.listenerFaulted=false;if(state==='Error')this.listenerFailure();else this.setStatus(state);});
     }catch(_){this.listenerFailure();this.emit('telegram:error',{error:'Telegram connection failed; check backend setup and source membership'});}
@@ -32,21 +33,21 @@ class SignalManager{
   async disable(){++this.generation;await this.listener.stop();this.setStatus('Disabled');for(const s of this.store.reviewable())if(s.status==='PENDING_APPROVAL')this.change(s.id,[s.status],'NEEDS_REVIEW',{validationErrors:['Receiving disabled; enable and refresh the form']});}
   updateSettings(input){const operation=async()=>{
     if(this.closed)throw new Error('Plugin has shut down');const previous=this.store.settings(),next=validateSettings(input,previous);
-    if(next.niftyExpiry||next.sensexExpiry){const available=await this.resolver.expiries();for(const[key,name]of[['niftyExpiry','NIFTY'],['sensexExpiry','SENSEX']])if(next[key]&&!available[name].includes(next[key]))throw new Error(`Unavailable ${name} expiry`);}
-    if(next.enabled&&!next.telegramChannelId)throw new Error('Configure the Telegram source ID first');
+    if(next.niftyExpiry||next.sensexExpiry||next.bankniftyExpiry){const available=await this.resolver.expiries();for(const[key,name]of[['niftyExpiry','NIFTY'],['bankniftyExpiry','BANKNIFTY'],['sensexExpiry','SENSEX']])if(next[key]&&!(available[name]||[]).includes(next[key]))throw new Error(`Unavailable ${name} expiry`);}
+    if(next.enabled&&!channelIds(next).length)throw new Error('Configure the Telegram source ID first');
     ++this.generation;this.store.saveSettings(next);
-    for(const s of this.store.reviewable()){const key=s.parsedSignal?.underlying==='NIFTY'?'niftyExpiry':'sensexExpiry';if(s.status==='PENDING_APPROVAL'&&(next[key]!==previous[key]||next.telegramChannelId!==previous.telegramChannelId))this.change(s.id,[s.status],'NEEDS_REVIEW',{validationErrors:['Settings changed; refresh the original expiry snapshot']});}
+    for(const s of this.store.reviewable()){const key=expiryKey(s.parsedSignal?.underlying);if(s.status==='PENDING_APPROVAL'&&(next[key]!==previous[key]||!channelIds(next).includes(String(s.telegramChatId))))this.change(s.id,[s.status],'NEEDS_REVIEW',{validationErrors:['Settings changed; refresh the original expiry snapshot']});}
     await this.listener.stop();if(!next.enabled)await this.disable();else await this.enable();this.emit('telegram:settingsUpdated',next);return next;
   };const task=this.queue.then(operation);this.queue=task.catch(()=>{});return task;}
   async receive(message){const settings=this.store.settings(),generation=this.generation;
-    if(this.closed||this.listenerFaulted||!settings.enabled||String(message.telegramChatId)!==settings.telegramChannelId)return null;
+    if(this.closed||this.listenerFaulted||!settings.enabled||!channelIds(settings).includes(String(message.telegramChatId)))return null;
     if(typeof message.rawMessage!=='string'||message.rawMessage.length>8000)return null;
+    const parsed=parseSignal(message.rawMessage);if(parsed.status==='PARSE_FAILED')return null;
     let s=this.store.create(message);if(!s)return null;
     if(!fresh(s,settings))return this.change(s.id,['RECEIVED'],'EXPIRED',{validationErrors:['Stale Telegram message']});
-    const parsed=parseSignal(message.rawMessage);if(parsed.status==='PARSE_FAILED')return this.change(s.id,['RECEIVED'],'PARSE_FAILED',{parsedSignal:parsed,validationErrors:parsed.validationErrors});
     const fingerprint=fingerprintOf(parsed);
     if(this.store.list().some(v=>v.parsedSignal&&fingerprintOf(v.parsedSignal)===fingerprint&&fresh(v,settings)&&!['REJECTED','CANCELLED','PARSE_FAILED'].includes(v.status))){this.change(s.id,['RECEIVED'],'PARSED',{parsedSignal:parsed});return this.change(s.id,['PARSED'],'NEEDS_REVIEW',{invalidated:true,validationErrors:['Duplicate call within freshness window']});}
-    const expirySnapshot=settings[parsed.underlying==='NIFTY'?'niftyExpiry':'sensexExpiry'];
+    const expirySnapshot=settings[expiryKey(parsed.underlying)];
     s=this.change(s.id,['RECEIVED'],'PARSED',{parsedSignal:parsed,fingerprint,expirySnapshot,stopLossAmount:settings.defaultStopLossAmount,stopLossSource:'DEFAULT_AMOUNT'});
     try{const instrument=await this.resolver.resolve(parsed,expirySnapshot);const orderProposal=buildOrderProposal(s,instrument,settings.defaultLots,s.stopLossAmount);
       if(generation!==this.generation||!this.store.settings().enabled)throw new Error('Settings changed during preparation');
@@ -56,7 +57,7 @@ class SignalManager{
     this.emit('telegram:newSignal',s);return s;
   }
   invalidate(chat,ids,reason){for(const id of ids){const s=this.store.find(chat,id);if(!s)continue;if(['PARSED',...pending].includes(s.status))this.change(s.id,[s.status],'NEEDS_REVIEW',{invalidated:true,validationErrors:[reason]});else this.store.audit(s.id,'SOURCE_CHANGED_AFTER_SUBMISSION',{reason});}}
-  assertForm(s){const settings=this.store.settings();if(!s||!pending.includes(s.status)||s.invalidated)throw new Error('This proposal is not available for a BUY order');if(this.closed||this.listenerFaulted||!settings.enabled||s.telegramChatId!==settings.telegramChannelId)throw new Error('Enable Telegram receiving and reconnect before using this form');if(!fresh(s,settings))throw new Error('Signal expired; use a fresh call');return settings;}
+  assertForm(s){const settings=this.store.settings();if(!s||!pending.includes(s.status)||s.invalidated)throw new Error('This proposal is not available for a BUY order');if(this.closed||this.listenerFaulted||!settings.enabled||!channelIds(settings).includes(String(s.telegramChatId)))throw new Error('Enable Telegram receiving and reconnect before using this form');if(!fresh(s,settings))throw new Error('Signal expired; use a fresh call');return settings;}
   async prepare(id,{lots,stopLossAmount}={}){const s=this.store.get(id),settings=this.assertForm(s),generation=this.generation;
     const instrument=await this.resolver.resolve(s.parsedSignal,s.expirySnapshot);const amount=stopLossAmount??s.stopLossAmount??settings.defaultStopLossAmount;
     const orderProposal=buildOrderProposal(s,instrument,lots??s.lots??settings.defaultLots,amount);

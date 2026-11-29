@@ -27,6 +27,7 @@ function replay(exchange, fields, prices) {
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'src/tradeManager.js'), 'utf8'), {
     module, exports: module.exports, require(name) {
+        if (require('./helpers/refactorModules.cjs').resolve(name)) return require('./helpers/refactorModules.cjs').resolve(name);
       assert.ok(Object.hasOwn(mocks, name), `Unmocked dependency: ${name}`);
       return mocks[name];
     }, console: { log() {}, error(message) { throw new Error(message); } },

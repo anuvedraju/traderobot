@@ -12,6 +12,7 @@ module.exports = function managementHarness(exchange = 'BFO') {
     vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
       module, exports: module.exports, __dirname: path.dirname(path.resolve(file)),
       require(name) {
+        if (require('./refactorModules.cjs').resolve(name)) return require('./refactorModules.cjs').resolve(name);
         if (Object.hasOwn(mocks, name)) return mocks[name];
         assert.ok(['path', 'events'].includes(name), `Unmocked dependency: ${name}`);
         return require(name);

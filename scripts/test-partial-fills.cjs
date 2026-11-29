@@ -1,0 +1,51 @@
+const assert = require('node:assert/strict');
+const harness = require('./helpers/managementHarness.cjs');
+(async () => {
+  let h = harness(), trade = h.add({ trade_status: 'pending' });
+  const buy = { orderid: 'entry', transactiontype: 'BUY', status: 'open', quantity: 10, filledshares: 4, averageprice: 200 };
+  h.order(buy); assert.equal(trade.trade_status, 'running'); assert.equal(trade.quantity, 4);
+  assert.equal(trade.entry_pending, true);
+  h.order(buy); assert.equal(trade.quantity, 4, 'partial entry replay does not add quantity');
+  h.order({ ...buy, status: 'cancelled', filledshares: 6 });
+  assert.equal(trade.quantity, 6); assert.equal(trade.trade_status, 'running'); assert.equal(trade.entry_pending, false);
+  h.order({ orderid: 'sell-one', transactiontype: 'SELL', status: 'open', quantity: 6, filledshares: 2, averageprice: 210 });
+  assert.equal(trade.quantity, 4); assert.equal(trade.realized_profit_loss, 20); assert.equal(trade.trade_status, 'running');
+  h.order({ orderid: 'sell-one', transactiontype: 'SELL', status: 'open', quantity: 6, filledshares: 2, averageprice: 210 });
+  assert.equal(trade.quantity, 4); assert.equal(trade.realized_profit_loss, 20);
+  h.tick(220); assert.equal(trade.profit_loss, 100, 'PnL includes realised fills and remaining units');
+  h.order({ orderid: 'sell-one', transactiontype: 'SELL', status: 'cancelled', quantity: 6, filledshares: 3, averageprice: 210 });
+  assert.equal(trade.quantity, 3); assert.equal(trade.trade_status, 'running');
+  h.order({ orderid: 'sell-two', transactiontype: 'SELL', status: 'complete', quantity: 1, averageprice: 220 });
+  assert.equal(trade.quantity, 2); assert.equal(trade.trade_status, 'running', 'a completed smaller exit must not close the residual');
+  h.order({ orderid: 'sell-three', transactiontype: 'SELL', status: 'complete', quantity: 2, averageprice: 230 });
+  assert.equal(trade.trade_status, 'closed'); assert.equal(trade.profit_loss, 110);
+  h.order({ orderid: 'sell-three', transactiontype: 'SELL', status: 'complete', quantity: 2, averageprice: 230 });
+  assert.equal(trade.profit_loss, 110, 'terminal replay preserves realized result');
+
+  h = harness(); trade = h.add({ trade_status: 'pending' }); h.order(buy);
+  h.order({ ...buy, filledshares: 3, status: 'complete' });
+  assert.equal(trade.quantity, 4, 'older complete messages cannot reduce/reset cumulative inventory');
+  h.order({ orderid: 'bad-sell', transactiontype: 'SELL', status: 'open', quantity: 2, filledshares: -1, averageprice: 210 });
+  assert.equal(trade.quantity, 4, 'negative fill counter cannot reduce inventory');
+  h.order({ orderid: 'bad-fraction', transactiontype: 'SELL', status: 'complete', quantity: 2, filledshares: 1.5, averageprice: 210 });
+  assert.equal(trade.quantity, 4); assert.equal(trade.reconciliation_required, true);
+  h = harness(); trade = h.add({ quantity: 6 });
+  h.store.updateTrade('entry', { entry_filled_quantity: 10, recovery_quantity_adjusted: true, reconciliation_required: true });
+  h.order({ ...buy, status: 'complete', filledshares: 10 });
+  assert.equal(trade.quantity, 6, 'entry replay cannot inflate a broker-adjusted residual');
+
+  h = harness(); trade = h.add({ trade_status: 'pending' }); h.order(buy);
+  h.book.push({ ...buy });
+  h.api.cancelOrder = async ({ orderid }) => { h.book[0].status = 'cancelled'; h.book[0].filledshares = 6; return { status: true }; };
+  await h.action({ type: 'M' });
+  assert.equal(h.submissions.length, 1); assert.equal(h.submissions[0].quantity, 6, 'cancel-race extra fills size the exit from confirmed cumulative quantity');
+
+  h = harness(); trade = h.add({ trade_status: 'pending' }); h.order(buy); h.book.push({ ...buy });
+  h.api.cancelOrder = async () => ({ status: true });
+  await h.action({ type: 'M' }); await h.action({ type: 'M' });
+  assert.equal(h.submissions.length, 0, 'an accepted cancel response alone never authorizes an exit');
+  assert.equal(trade.close_order_state, 'verify_required');
+  h.order({ ...buy, status: 'cancelled', filledshares: 4 });
+  assert.equal(trade.trade_status, 'running'); assert.equal(trade.entry_pending, false);
+  console.log('PASS: partial BUY/SELL cumulative fills, residual stops/PnL, replay safety, and confirmed entry-remainder cancellation before exit');
+})().catch(error => { console.error(error); process.exitCode = 1; });

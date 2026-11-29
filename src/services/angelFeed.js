@@ -1,5 +1,6 @@
 // src/services/angelFeed.js
-const { WebSocketV2 } = require("smartapi-javascript");
+const { createReconnectingSocket } = require("../modules/realtime/reconnectingSocket");
+const { parseMarketTick } = require("../modules/realtime/marketProtocol");
 const WebSocket = require("ws");
 const EventEmitter = require("events");
 const dotenv = require("dotenv");
@@ -10,11 +11,11 @@ let marketWS = null;
 let orderWS = null;
 let isConnected = false;
 let isFeedConnected = false;
+let isOrderFeedConnected = false;
 let isSessionActive = false;
-let reconnectTimer = null;
-let listenersAttached = false;
-let heartbeatTimer = null;
-let orderReconnectTimer = null;
+let credentials = null;
+let refreshInFlight = null;
+let lastRefreshAt = -Infinity;
 const pendingMarketSubscriptions = new Map();
 const desiredMarketSubscriptions = new Map();
 
@@ -72,178 +73,94 @@ function queuePendingSubscription(tokens, exchangeType, mode) {
   normalizedTokens.forEach((token) => pending.tokens.add(token));
 }
 
-function flushPendingSubscriptions() {
-  if (!marketWS || !isConnected || !pendingMarketSubscriptions.size) return;
-
-  const pending = [...pendingMarketSubscriptions.values()];
-  pendingMarketSubscriptions.clear();
-
-  pending.forEach(({ exchangeType, mode, tokens }) => {
-    subscribeTokens([...tokens], exchangeType, mode);
-  });
-}
-
-/**
- * Initialize both Market Feed and Order Status Feed
- */
-async function initAngelFeed({ jwtToken, feedToken }) {
-  const apiKey = process.env.ANGEL_ONE_API_KEY;
-  const clientCode = process.env.ANGEL_ONE_USERNAME;
-
-  if (!jwtToken || !feedToken)
-    throw new Error("Missing jwtToken or feedToken for feed initialization");
-
-  if (isConnected && marketWS) {
-    console.log("⚙️ Market feed already connected.");
+/** Start independent channels: a market outage must not block order recovery. */
+async function initAngelFeed({ jwtToken, feedToken, refreshSession, force = false }) {
+  if (!jwtToken || !feedToken) throw new Error("Missing jwtToken or feedToken for feed initialization");
+  if (!force && credentials?.jwtToken === jwtToken && credentials?.feedToken === feedToken) {
+    await Promise.all([marketWS.connect(), orderWS.connect()]);
     return;
   }
-
-  try {
-    // --- Market Feed (LTP / Tick) ---
-    listenersAttached = false;
-    marketWS = new WebSocketV2({
-      jwttoken: jwtToken,
-      apikey: apiKey,
-      clientcode: clientCode,
-      feedtype: feedToken,
-    });
-
-    // This SDK exposes tick callbacks only; its close callback is not forwarded.
-    // Enable its native reconnect path so a silent transport close recovers.
-    marketWS.reconnection("simple", 10000);
-    await marketWS.connect();
-    isConnected = isFeedConnected = isSessionActive = true;
-
-    console.log("📡 Market WebSocket connected ✅");
-    emitFeedStatus();
-    attachMarketListeners(jwtToken, feedToken);
-    // A replacement connection has no broker subscriptions. Replay desired state.
-    pendingMarketSubscriptions.clear();
-    for (const { tokens, exchangeType, mode } of desiredMarketSubscriptions.values()) {
-      subscribeTokens([...tokens], exchangeType, mode);
-    }
-
-    // --- Order Feed (Status Updates) ---
-    initOrderStatusFeed(jwtToken);
-
-  } catch (err) {
-    console.error("❌ Failed to connect Angel Feed:", err.message);
-    isFeedConnected = false;
-    emitFeedStatus();
-    scheduleReconnect(jwtToken, feedToken);
-  }
-}
-
-/**
- * Market feed listeners
- */
-function attachMarketListeners(jwtToken, feedToken) {
-  if (!marketWS || listenersAttached) return;
-
-  marketWS.on("tick", (data) => feedEmitter.emit("tick", data));
-
-  marketWS.on("error", (err) => {
-    console.error("❌ Market feed error:", err.message);
-    isFeedConnected = false;
-    emitFeedStatus();
+  marketWS?.stop(); orderWS?.stop();
+  credentials = { jwtToken, feedToken, refreshSession };
+  isConnected = isFeedConnected = isOrderFeedConnected = false;
+  emitFeedStatus();
+  const configuration = credentials;
+  const refresh = async () => {
+    if (credentials !== configuration) return;
+    isSessionActive = false; emitFeedStatus();
+    if (refreshInFlight) return refreshInFlight;
+    if (!refreshSession || Date.now() - lastRefreshAt < 30000) return;
+    lastRefreshAt = Date.now();
+    refreshInFlight = Promise.resolve().then(refreshSession).then(result => {
+      if (credentials !== configuration) return;
+      const tokens = result?.data || result;
+      return initAngelFeed({ jwtToken: tokens.jwtToken, feedToken: tokens.feedToken, refreshSession, force: true });
+    }).finally(() => { refreshInFlight = null; });
+    return refreshInFlight;
+  };
+  marketWS = createReconnectingSocket({
+    WebSocket, url: "wss://smartapisocket.angelone.in/smart-stream",
+    options: { headers: { Authorization: jwtToken, "x-api-key": process.env.ANGEL_ONE_API_KEY,
+      "x-client-code": process.env.ANGEL_ONE_USERNAME, "x-feed-token": feedToken } },
+    onOpen() {
+      isConnected = isFeedConnected = isSessionActive = true;
+      // Broker subscriptions belong to a connection. Replay only current desires.
+      pendingMarketSubscriptions.clear();
+      for (const { tokens, exchangeType, mode } of desiredMarketSubscriptions.values()) {
+        subscribeTokens([...tokens], exchangeType, mode);
+      }
+      emitFeedStatus();
+    },
+    onMessage(message) {
+      // Authentication failures can also arrive as JSON after a successful handshake.
+      if (message.toString('utf8', 0, 1) === "{") {
+        const response = JSON.parse(message.toString());
+        if ([401, 403].includes(Number(response["status-code"] || response.statusCode))) {
+          marketWS.reconnect();
+          void refresh().catch(error => console.warn("Feed session refresh failed:", error.message));
+        }
+        return;
+      }
+      const tick = parseMarketTick(message);
+      if (tick) feedEmitter.emit("tick", tick);
+    },
+    onDown() { isConnected = isFeedConnected = false; emitFeedStatus(); },
+    onUnauthorized: refresh,
   });
-
-  marketWS.on("close", () => {
-    console.warn("🔌 Market feed closed — reconnecting...");
-    isConnected = isFeedConnected = false;
-    emitFeedStatus();
-    listenersAttached = false;
-    scheduleReconnect(jwtToken, feedToken);
-  });
-
-  listenersAttached = true;
-  console.log("🎧 Market WebSocket listeners attached (tick)");
-}
-
-/**
- * Angel One Order Status WebSocket
- * wss://tns.angelone.in/smart-order-update
- */
-function initOrderStatusFeed(jwtToken) {
-  if (orderReconnectTimer) {
-    clearTimeout(orderReconnectTimer);
-    orderReconnectTimer = null;
-  }
-
-  if (orderWS) {
-    try {
-      orderWS.removeAllListeners();
-      orderWS.terminate();
-    } catch (err) {
-      console.warn("⚠️ Failed to reset previous order feed socket:", err.message);
-    }
-    orderWS = null;
-  }
-
-  console.log("📦 Connecting to Order Status Feed...");
-  orderWS = new WebSocket(process.env.ORDER_FEED_URL || "wss://tns.angelone.in/smart-order-update", {
-    headers: { Authorization: `Bearer ${jwtToken}` },
-  });
-
-  orderWS.on("open", () => {
-    console.log("📦 Order Feed connected ✅");
-    startHeartbeat();
-  });
-
-  orderWS.on("message", (msg) => {
-    try {
-      const rawMessage = msg.toString().trim();
-      if (rawMessage === "pong") return;
-
-      const data = JSON.parse(rawMessage);
+  orderWS = createReconnectingSocket({
+    WebSocket, url: process.env.ORDER_FEED_URL || "wss://tns.angelone.in/smart-order-update",
+    options: { headers: { Authorization: `Bearer ${jwtToken}`,
+      "x-api-key": process.env.ANGEL_ONE_API_KEY, "x-client-code": process.env.ANGEL_ONE_USERNAME,
+      "x-feed-token": feedToken } },
+    onOpen() {
+      isOrderFeedConnected = true;
+      emitFeedStatus();
+      // Fetch broker state immediately: reconnect alone cannot replay missed fills.
+      feedEmitter.emit("orderFeedConnected");
+    },
+    onMessage(message) {
+      const data = JSON.parse(message.toString());
+      if ([401, 403].includes(Number(data["status-code"]))) {
+        orderWS.reconnect();
+        void refresh().catch(error => console.warn("Feed session refresh failed:", error.message));
+        return;
+      }
       if (String(data["status-code"]) !== "200" || !data.orderData) return;
-
       const order = data.orderData;
-      const code = data["order-status"];
-      order.status = orderStatusMap[code] || order.orderstatus || order.status || "unknown";
+      order.status = orderStatusMap[data["order-status"]] || order.orderstatus || order.status || "unknown";
       feedEmitter.emit("orderUpdate", order);
-    } catch (err) {
-      console.error("⚠️ Error parsing order message:", err.message);
-    }
+    },
+    onDown() { isOrderFeedConnected = false; emitFeedStatus(); },
+    onUnauthorized: refresh,
   });
-
-  orderWS.on("close", () => {
-    console.warn("🧱 Order feed closed — reconnecting in 10s...");
-    if (heartbeatTimer) {
-      clearInterval(heartbeatTimer);
-      heartbeatTimer = null;
-    }
-    orderReconnectTimer = setTimeout(() => initOrderStatusFeed(jwtToken), 10000);
-  });
-
-  orderWS.on("error", (err) => {
-    console.error("❌ Order feed error:", err.message);
-  });
+  await Promise.all([marketWS.connect(), orderWS.connect()]);
 }
 
-/**
- * Send periodic ping to keep WS alive
- */
-function startHeartbeat() {
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
-  heartbeatTimer = setInterval(() => {
-    if (orderWS?.readyState === WebSocket.OPEN) {
-      orderWS.send("ping");
-    }
-  }, 10000);
-}
-
-/**
- * Reconnect Market Feed
- */
-function scheduleReconnect(jwtToken, feedToken, delay = 10000) {
-  if (reconnectTimer) clearTimeout(reconnectTimer);
-  reconnectTimer = setTimeout(() => reconnectFeed({ jwtToken, feedToken }), delay);
-}
-
-async function reconnectFeed({ jwtToken, feedToken }) {
-  console.log("♻️ Reconnecting to Market Feed...");
-  await initAngelFeed({ jwtToken, feedToken });
+function stopAngelFeed() {
+  marketWS?.stop(); orderWS?.stop();
+  marketWS = orderWS = credentials = null;
+  isConnected = isFeedConnected = isOrderFeedConnected = false;
+  emitFeedStatus();
 }
 
 /**
@@ -268,7 +185,7 @@ function subscribeTokens(tokens, exchangeType = "NFO", mode = 1) {
   }
 
   const subReq = {
-    correlationID: `sub_${Date.now()}`,
+    correlationID: `s${Date.now().toString(36).slice(-9)}`,
     action: 1,
     mode,
     exchangeType: normalizeExchangeType(exchangeType),
@@ -276,7 +193,8 @@ function subscribeTokens(tokens, exchangeType = "NFO", mode = 1) {
   };
 
   try {
-    marketWS.fetchData(subReq);
+    marketWS.send(JSON.stringify({ correlationID: subReq.correlationID, action: 1,
+      params: { mode, tokenList: [{ exchangeType: subReq.exchangeType, tokens: normalizedTokens }] } }));
     console.log(`✅ Subscribed to ${subReq.tokens.join(", ")} [${exchangeType}]`);
     return true;
   } catch (err) {
@@ -299,7 +217,7 @@ function unsubscribeTokens(tokens, exchangeType = "NFO", mode = 1) {
   if (!marketWS || !isConnected) return;
 
   const unsubReq = {
-    correlationID: `unsub_${Date.now()}`,
+    correlationID: `u${Date.now().toString(36).slice(-9)}`,
     action: 0, // 0 = Unsubscribe
     mode,
     exchangeType: normalizeExchangeType(exchangeType),
@@ -307,7 +225,8 @@ function unsubscribeTokens(tokens, exchangeType = "NFO", mode = 1) {
   };
 
   try {
-    marketWS.fetchData(unsubReq);
+    marketWS.send(JSON.stringify({ correlationID: unsubReq.correlationID, action: 0,
+      params: { mode, tokenList: [{ exchangeType: unsubReq.exchangeType, tokens: normalizedTokens }] } }));
     console.log(`🛑 Unsubscribed from ${unsubReq.tokens.join(", ")} [${exchangeType}]`);
   } catch (err) {
     console.error("⚠️ Unsubscription failed:", err.message || err);
@@ -318,10 +237,10 @@ function unsubscribeTokens(tokens, exchangeType = "NFO", mode = 1) {
  * Feed status emitters
  */
 function emitFeedStatus() {
-  feedEmitter.emit("feedStatus", { isFeedConnected, isSessionActive });
+  feedEmitter.emit("feedStatus", { isFeedConnected, isSessionActive, isOrderFeedConnected });
 }
 function getFeedStatus() {
-  return { isFeedConnected, isSessionActive };
+  return { isFeedConnected, isSessionActive, isOrderFeedConnected };
 }
 function setSessionStatus(status) {
   isSessionActive = Boolean(status);
@@ -330,6 +249,7 @@ function setSessionStatus(status) {
 
 module.exports = {
   initAngelFeed,
+  stopAngelFeed,
   subscribeTokens,
   unsubscribeTokens,
   setSessionStatus,

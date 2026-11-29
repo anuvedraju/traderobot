@@ -7,9 +7,8 @@ function parseSignal(rawMessage, metadata = {}) {
   const header = text.match(/^BUY\s+(NIFTY|BANKNIFTY|SENSEX)\s+(\d+)\s*(CE|PE)\b/);
   if (!header) return fail("Expected one BUY NIFTY/BANKNIFTY/SENSEX strike CE/PE instruction");
   let rest = text.slice(header[0].length).trim();
-  const parts = rest.match(/^(?:ABOVE\s+(\d+(?:\.\d+)?)|(?:AT\s+)?(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?))(?:\s+(?:SL|STOP[\s-]*LOSS)\s+([+-]?\d+(?:\.\d+)?))?(?:\s+(?:TARGETS?|TGT)\s+([\d.]+(?:\s*\/\s*[\d.]+)*)(\+)?)?\s*$/);
+  const parts = rest.match(/^(?:ABOVE\s+(\d+(?:\.\d+)?)|(?:(?:AT|BETWEEN)\s+)?(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?))(?:\s+(?:SL|STOP[\s-]*LOSS)\s+([+-]?\d+(?:\.\d+)?))?(?:\s+(?:TARGETS?|TGT)\s+([\d.]+(?:\s*\/\s*[\d.]+)*)(\+)?)?\s*$/);
   if (!parts) return fail("Incomplete or ambiguous entry or targets; unsupported extra instructions");
-  if(parts[4]===undefined && parts[5]===undefined)return fail("Expected SL or targets");
   const targets = parts[5] ? parts[5].split("/").map(Number) : [];
   const above = parts[1] !== undefined;
   const entryMin = above ? null : Number(parts[2]);

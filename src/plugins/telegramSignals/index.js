@@ -21,6 +21,8 @@ async function boot({ app, io, instrumentService, database } = {}) {
     await acquireLease(store, owner);
     manager = new SignalManager({ store, resolver: instrumentService || new InstrumentResolver(), listener: new TelegramListener() });
     manager.assertOwnership = () => store.lease(owner);
+    try { manager.automation = require("../../modules/automation/runtime").createAutomation(manager); }
+    catch (_) { console.error('Automated entries unavailable; Telegram manual approval remains active'); }
     setup = new TelegramSetup({ manager });
     heartbeat = setInterval(() => {
       try { store.lease(owner); }
@@ -29,6 +31,7 @@ async function boot({ app, io, instrumentService, database } = {}) {
         manager.disable().catch(() => {}); setup.shutdown().catch(() => {}); return;
       }
       manager.tick().catch(() => {});
+      manager.automation?.tick().catch(() => {});
     }, 1000); heartbeat.unref();
     await manager.initialize();
     if (heartbeatError) throw heartbeatError;
@@ -49,7 +52,7 @@ async function boot({ app, io, instrumentService, database } = {}) {
       getStatus: () => manager.status(),
       async shutdown() {
         app.locals.telegramSignals = { ready: false, error: "Telegram Signals has shut down." };
-        manager.closed = true; push?.close(); clearInterval(heartbeat); await setup.shutdown(); await manager.queue; await manager.disable();
+        manager.closed = true; await manager.automation?.close(); push?.close(); clearInterval(heartbeat); await setup.shutdown(); await manager.queue; await manager.disable();
         while (manager.busy) await new Promise(resolve => setTimeout(resolve, 25));
         socket.close(); store.releaseLease(owner);
         // Process-final: keep the store open for requests already in progress.
@@ -60,7 +63,7 @@ async function boot({ app, io, instrumentService, database } = {}) {
     return instance;
   } catch (error) {
     clearInterval(heartbeat); push?.close();
-    if (manager) { manager.closed = true; await manager.disable().catch(() => {}); }
+    if (manager) { manager.closed = true; await manager.automation?.close(); await manager.disable().catch(() => {}); }
     if (setup) await setup.shutdown().catch(() => {});
     socket?.close();
     if (store) { try { store.releaseLease(owner); store.db.close(); } catch (_) { /* Do not log runtime data. */ } }

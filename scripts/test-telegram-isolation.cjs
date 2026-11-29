@@ -53,6 +53,7 @@ test('synchronous optional plugin load failure does not interrupt broker startup
   './src/services/socketServer':{initSocketServer:()=>io},
   './src/controllers/authorizationController':{autoLogin:async()=>{brokerStarted=true;return {data:{jwtToken:'mock',feedToken:'mock'}};}},
   './src/services/orderReconciliation':{startOrderReconciliation:()=>{}},
+  './src/services/tradingRecovery':{recover:async()=>({ready:true})},
   './src/plugins/telegramSignals/pluginGateway':{markUnavailable:()=>{}},
  };
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../server.js'),'utf8'),{

@@ -1,36 +1,22 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const { EventEmitter } = require('node:events');
-const requests = [];
-const sockets = [];
-class Market {
-  constructor() { sockets.push(this); this.handlers = {}; }
-  reconnection(type) { assert.equal(type, 'simple'); }
-  async connect() {}
-  on(event, callback) { this.handlers[event] = callback; }
-  fetchData(request) { requests.push(request); }
-}
-class Order extends EventEmitter { terminate() {} }
-const moduleStub = { exports: {} };
-vm.runInNewContext(fs.readFileSync('src/services/angelFeed.js', 'utf8'), {
-  module: moduleStub, exports: moduleStub.exports, console, process,
-  setInterval, clearInterval, setTimeout, clearTimeout,
-  require: name => name === 'smartapi-javascript' ? { WebSocketV2: Market } : name === 'ws' ? Order : name === 'dotenv' ? { config() {} } : require(name),
-});
+const harness = require('./helpers/feedHarness.cjs');
 (async () => {
-  const feed = moduleStub.exports;
+  const { feed, sockets, advance } = harness();
+  const tokens = { jwtToken: 'test', feedToken: 'test' };
   feed.subscribeTokens(['active', 'cancelled'], 'NFO');
   feed.unsubscribeTokens('cancelled', 'NFO');
-  await feed.initAngelFeed({ jwtToken: 'test', feedToken: 'test' });
-  assert.equal(requests.length, 1);
-  assert.deepEqual(Array.from(requests[0].tokens), ['active']);
-  sockets[0].handlers.close();
+  const starting = feed.initAngelFeed(tokens);
+  sockets.forEach(socket => socket.open()); await starting;
+  const request = JSON.parse(sockets[0].sent[0]);
+  assert.deepEqual(request.params.tokenList[0].tokens, ['active']);
+  sockets[0].terminate();
   feed.unsubscribeTokens('active', 'NFO');
   feed.subscribeTokens('new', 'NSE');
-  await feed.initAngelFeed({ jwtToken: 'test', feedToken: 'test' });
-  assert.deepEqual(Array.from(requests.at(-1).tokens), ['new']);
-  assert.equal(requests.at(-1).exchangeType, 1);
+  advance(500); sockets[2].open();
+  const replay = JSON.parse(sockets[2].sent[0]);
+  assert.deepEqual(replay.params.tokenList[0].tokens, ['new']);
+  assert.equal(replay.params.tokenList[0].exchangeType, 1);
+  assert.equal(sockets[1].terminated, undefined, 'market recovery must leave order channel alive');
+  feed.stopAngelFeed();
   console.log('PASS: offline cancellation and reconnect restore only desired subscriptions');
-  process.exit(0);
-})().catch(error => { console.error(error); process.exit(1); });
+})().catch(error => { console.error(error); process.exitCode = 1; });

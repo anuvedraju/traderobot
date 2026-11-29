@@ -57,7 +57,8 @@ async function startServer() {
 
     // 3️⃣ Initialize WebSockets (Tick + Order Feed)
     initTradeManager();
-    await initAngelFeed({ jwtToken, feedToken });
+    await require("./src/services/tradingRecovery").recover();
+    await initAngelFeed({ jwtToken, feedToken, refreshSession: autoLogin });
     console.log("✅ Angel One Feeds Active");
 
     // 4️⃣ Initialize Trade Manager (strategy brain)

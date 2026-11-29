@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 function load(file, mocks) {
   const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(file, 'utf8'), { module, exports: module.exports, require: name => mocks[name] || require(name), console, setTimeout, clearTimeout });
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), { module, exports: module.exports, require: name => mocks[name] || require('./helpers/refactorModules.cjs').resolve(name) || require(name), console, setTimeout, clearTimeout });
   return module.exports;
 }
 (async () => {

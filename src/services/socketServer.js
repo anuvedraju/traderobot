@@ -1,3 +1,4 @@
+const { createTradeActionHandler } = require("../modules/trading/tradeActions");
 // src/services/socketServer.js
 const { Server } = require("socket.io");
 const {
@@ -17,7 +18,8 @@ const { closeTrade } = require("../functions");
 function initSocketServer(httpServer) {
   const io = new Server(httpServer, {
     cors: { origin: "*", methods: ["GET", "POST"] },
-    pingTimeout: 60000,
+    pingInterval: 10000,
+    pingTimeout: 10000,
   });
 
   const activeSubscriptions = new Map();
@@ -132,71 +134,9 @@ function initSocketServer(httpServer) {
     // ==============================
     // ✏️ TRADE UPDATE HANDLER (from frontend)
     // ==============================
-    socket.on("updateTrade", async (data = {}) => {
-      try {
-        const { token, type } = data;
-        if (!token || !type)
-          return console.warn("⚠️ Invalid updateTrade payload:", data);
-    
-        const tokenStr = token.toString().trim();
-        const candidates = getTrades().filter(trade =>
-          String(trade.symboltoken) === tokenStr && ["running", "closing"].includes(trade.trade_status));
-        const trade = data.orderid != null
-          ? candidates.find(trade => String(trade.orderid) === String(data.orderid))
-          : candidates.length === 1 ? candidates[0] : null;
-        if (!trade) {
-          socket.emit("tradeActionError", { token: tokenStr, orderid: data.orderid,
-            error: "Cannot identify a unique active trade for this action" });
-          return;
-        }
-        const identifier = trade.orderid || tokenStr;
-        console.log(`📝 Frontend requested action → ${tokenStr}`, type);
-    
-        switch (type) {
-          case "take_profit": {
-            const value = data.take_profit;
-            const takeProfit = value == null || value === "" ? null : Number(value);
-            if (takeProfit !== null && !Number.isFinite(takeProfit)) {
-              console.warn("⚠️ Invalid take_profit amount:", value);
-              return;
-            }
-            updateTrade(identifier, { take_profit: takeProfit });
-            break;
-          }
-          case "0":
-          case "10":
-          case "450":
-          case "800":
-            updateTrade(identifier, { stop_loss: Number(type), stop_loss_manual: true });
-            break;
-
-          case "50%":
-            console.log("➡️ Setting target = 50");
-            updateTrade(identifier, { target: 50 });
-            break;
-
-          case "70%":
-            console.log("➡️ Setting target = 70");
-            updateTrade(identifier, { target: 70 });
-            break;
-    
-          case "M":  // Market close
-            console.log("➡️ Closing trade at MARKET");
-            await closeTrade(identifier);
-            break;
-    
-          default:
-            console.warn("⚠️ Unknown action type:", type);
-            return;
-        }
-    
-        // updateTrade/closeTrade publish the full authoritative trade through
-        // tradeEmitter. A token-only acknowledgement can create phantom entries.
-    
-      } catch (err) {
-        console.error("❌ Failed to process trade update:", err.message);
-      }
-    });
+    socket.on("updateTrade", createTradeActionHandler({
+      socket, getTrades, updateTrade, closeTrade, logger: console,
+    }));
     // ==============================
     // 🛰️ STATUS + CLEANUP
     // ==============================

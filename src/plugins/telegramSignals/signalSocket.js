@@ -23,6 +23,7 @@ function bindSocket(io,manager) {
       if (!authorized(socket)) { socket.leave(ROOM); return; }
       socket.join(ROOM);
       socket.emit("telegram:status",manager.status());
+      if(manager.automation)socket.emit("telegram:automationStatus",manager.automation.status());
       socket.emit("telegram:settingsUpdated",manager.store.settings());
       socket.emit("telegram:pendingSignals",manager.store.visibleList());
       } catch (_) {

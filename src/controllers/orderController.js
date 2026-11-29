@@ -87,6 +87,7 @@ exports.placeOrder = async (req, res) => {
       const entry = getTrades().find(trade => String(trade.orderid) === String(req.body.entry_orderid) &&
         String(trade.symboltoken) === String(symboltoken) && trade.exchange === exchange &&
         ["running", "closing"].includes(trade.trade_status));
+      if (entry?.reconciliation_required) return sendError(res, "Broker reconciliation required before changing this position", "Sell validation:", 409);
       if (!entry) return sendError(res, "Selected entry is not an active matching position", "Sell validation:", 400);
     }
     const smartApi = getSmartApi();
@@ -94,7 +95,7 @@ exports.placeOrder = async (req, res) => {
     let orderParams = {
       tradingsymbol,
       symboltoken,
-      ordertag: "Traderobot",
+      ordertag: req.executionContext?.brokerTag || "Traderobot",
       transactiontype, // "BUY" or "SELL"
       exchange,
       ordertype,
@@ -109,6 +110,9 @@ exports.placeOrder = async (req, res) => {
     if (String(transactiontype).toUpperCase() === "SELL") {
       orderParams = await prepareSell(smartApi, orderParams);
     }
+    // Trusted server context only: no HTTP body/header can supply this guard.
+    // No await is allowed between the final kill-switch check and broker call.
+    req.executionContext?.beforeSubmit?.();
     const response = await smartApi.placeOrder(orderParams);
     if (isAngelOrderRejected(response)) {
       return sendAngelOrderFailure(res, response);
@@ -123,6 +127,9 @@ exports.placeOrder = async (req, res) => {
       entry_orderid: req.body.entry_orderid,
       ordertag: "Traderobot",
       order_source: "Traderobot",
+      execution_source: req.executionContext?.source || "MANUAL",
+      telegram_signal_id: req.executionContext?.signalId || null,
+      execution_tag: req.executionContext?.brokerTag || null,
       producttype: orderParams.producttype,
       variety: orderParams.variety,
       duration: orderParams.duration,

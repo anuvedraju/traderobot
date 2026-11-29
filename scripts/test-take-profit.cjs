@@ -11,7 +11,7 @@ function load(file, mocks) {
     module, exports: module.exports, __dirname: path.dirname(filename),
     console: { log() {}, warn() {}, error(message) { throw new Error(message); } },
     setTimeout() { return 1; }, clearTimeout() {},
-    require: name => mocks[name] || require(name),
+    require: name => mocks[name] || require('./helpers/refactorModules.cjs').resolve(name) || require(name),
   }, { filename });
   return module.exports;
 }

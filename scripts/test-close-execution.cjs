@@ -15,7 +15,7 @@ function setup(placeOrder) {
   };
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync('src/functions.js', 'utf8'), {
-    module, exports: module.exports, require: name => mocks[name] || require(name),
+    module, exports: module.exports, require: name => mocks[name] || require('./helpers/refactorModules.cjs').resolve(name) || require(name),
     console: { log(...args) { logs.push(args); }, warn() {}, error() {} },
   });
   return { ...module.exports, trade, calls, logs };

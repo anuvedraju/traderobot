@@ -17,7 +17,8 @@ function reconcileOrders() {
     if (!orders) throw new Error("Invalid broker order book response");
 
     for (const trade of getTrades()) {
-      const pendingEntry = ["pending", "open", "trigger pending", "modified", "unknown"].includes(trade.trade_status);
+      const pendingEntry = trade.entry_pending || trade.entry_cancel_verification_required ||
+        ["pending", "open", "trigger pending", "modified", "unknown"].includes(trade.trade_status);
       const exits = (Array.isArray(trade.currentOrder) ? trade.currentOrder : [trade.currentOrder])
         .filter((order) => order?.transactiontype === "SELL" &&
           !["complete", "cancelled", "rejected"].includes(order.status));
@@ -42,6 +43,7 @@ function startOrderReconciliation() {
   if (timer) return;
   const refresh = () => reconcileOrders().catch((error) =>
     console.error("❌ Order reconciliation failed:", error.message));
+  feedEmitter.on("orderFeedConnected", refresh);
   refresh();
   timer = setInterval(refresh, 10000);
   timer.unref();

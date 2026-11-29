@@ -1,3 +1,4 @@
+const { AUTO_FIELDS } = require('../../modules/automation/settings');
 const {parseSignal}=require('./signalParser');
 const {fresh,validateSettings}=require('./signalValidator');
 const {buildOrderProposal,sameContract}=require('./orderProposal');
@@ -31,14 +32,43 @@ class SignalManager{
   }
   listenerFailure(){this.listenerFaulted=true;for(const s of this.store.reviewable())if(s.status==='PENDING_APPROVAL')this.change(s.id,[s.status],'NEEDS_REVIEW',{validationErrors:['Telegram listener failed; reconnect and refresh the form']});this.setStatus('Error');}
   async disable(){++this.generation;await this.listener.stop();this.setStatus('Disabled');for(const s of this.store.reviewable())if(s.status==='PENDING_APPROVAL')this.change(s.id,[s.status],'NEEDS_REVIEW',{validationErrors:['Receiving disabled; enable and refresh the form']});}
-  updateSettings(input){const operation=async()=>{
-    if(this.closed)throw new Error('Plugin has shut down');const previous=this.store.settings(),next=validateSettings(input,previous);
-    if(next.niftyExpiry||next.sensexExpiry||next.bankniftyExpiry){const available=await this.resolver.expiries();for(const[key,name]of[['niftyExpiry','NIFTY'],['bankniftyExpiry','BANKNIFTY'],['sensexExpiry','SENSEX']])if(next[key]&&!(available[name]||[]).includes(next[key]))throw new Error(`Unavailable ${name} expiry`);}
-    if(next.enabled&&!channelIds(next).length)throw new Error('Configure the Telegram source ID first');
-    ++this.generation;this.store.saveSettings(next);
-    for(const s of this.store.reviewable()){const key=expiryKey(s.parsedSignal?.underlying);if(s.status==='PENDING_APPROVAL'&&(next[key]!==previous[key]||!channelIds(next).includes(String(s.telegramChatId))))this.change(s.id,[s.status],'NEEDS_REVIEW',{validationErrors:['Settings changed; refresh the original expiry snapshot']});}
-    await this.listener.stop();if(!next.enabled)await this.disable();else await this.enable();this.emit('telegram:settingsUpdated',next);return next;
-  };const task=this.queue.then(operation);this.queue=task.catch(()=>{});return task;}
+  updateSettings(input){
+    // Kill/enable controls persist before yielding: queued quotes or cancellation
+    // work cannot race past a confirmed disable. No Telegram listener restart.
+    try {
+      if(this.closed)throw new Error('Plugin has shut down');
+      if(input && Object.keys(input).length && Object.keys(input).every(key=>AUTO_FIELDS.includes(key))){
+        this.assertOwnership?.();
+        const next=validateSettings(input,this.store.settings());this.store.saveSettings(next);
+        this.emit('telegram:settingsUpdated',next);
+        this.emit('telegram:automationStatus',this.automation?.status());
+        return Promise.resolve(next);
+      }
+    }catch(error){return Promise.reject(error);}
+    const operation=async()=>{
+      if(this.closed)throw new Error('Plugin has shut down');
+      const previous=this.store.settings();let next=validateSettings(input,previous);
+      if(next.niftyExpiry||next.sensexExpiry||next.bankniftyExpiry){
+        const available=await this.resolver.expiries();
+        for(const[key,name]of[['niftyExpiry','NIFTY'],['bankniftyExpiry','BANKNIFTY'],['sensexExpiry','SENSEX']])
+          if(next[key]&&!(available[name]||[]).includes(next[key]))throw new Error(`Unavailable ${name} expiry`);
+      }
+      if(this.closed)throw new Error('Plugin has shut down');
+      this.assertOwnership?.();
+      // Merge again after instrument IO so an unrelated save cannot undo a kill.
+      next=validateSettings(input,this.store.settings());
+      if(next.enabled&&!channelIds(next).length)throw new Error('Configure the Telegram source ID first');
+      ++this.generation;this.store.saveSettings(next);
+      for(const s of this.store.reviewable()){
+        const key=expiryKey(s.parsedSignal?.underlying);
+        if(s.status==='PENDING_APPROVAL'&&(next[key]!==previous[key]||!channelIds(next).includes(String(s.telegramChatId))))
+          this.change(s.id,[s.status],'NEEDS_REVIEW',{validationErrors:['Settings changed; refresh the original expiry snapshot']});
+      }
+      await this.listener.stop();if(!next.enabled)await this.disable();else await this.enable();
+      const confirmed=this.store.settings();this.emit('telegram:settingsUpdated',confirmed);return confirmed;
+    };
+    const task=this.queue.then(operation);this.queue=task.catch(()=>{});return task;
+  }
   async receive(message){const settings=this.store.settings(),generation=this.generation;
     if(this.closed||this.listenerFaulted||!settings.enabled||!channelIds(settings).includes(String(message.telegramChatId)))return null;
     if(typeof message.rawMessage!=='string'||message.rawMessage.length>8000)return null;
@@ -54,9 +84,10 @@ class SignalManager{
       if(this.store.get(s.id).status!=='PARSED')return this.store.get(s.id);
       s=this.change(s.id,['PARSED'],'PENDING_APPROVAL',{resolvedInstrument:instrument,orderProposal,lots:settings.defaultLots,quantity:orderProposal.order.quantity,validationErrors:[]});
     }catch(error){if(this.store.get(s.id).status!=='PARSED')return this.store.get(s.id);s=this.change(s.id,['PARSED'],'NEEDS_REVIEW',{validationErrors:[error.message]});}
-    this.emit('telegram:newSignal',s);return s;
+    if(s.status==='PENDING_APPROVAL')this.automation?.enqueue(s.id);
+    s=this.store.get(s.id);this.emit('telegram:newSignal',s);return s;
   }
-  invalidate(chat,ids,reason){for(const id of ids){const s=this.store.find(chat,id);if(!s)continue;if(['PARSED',...pending].includes(s.status))this.change(s.id,[s.status],'NEEDS_REVIEW',{invalidated:true,validationErrors:[reason]});else this.store.audit(s.id,'SOURCE_CHANGED_AFTER_SUBMISSION',{reason});}}
+  invalidate(chat,ids,reason){for(const id of ids){const s=this.store.find(chat,id);if(!s)continue;if(['PARSED',...pending,...(s.executionSource==='TELEGRAM_AUTO'?['APPROVED','WAITING_FOR_ENTRY']:[])].includes(s.status))this.change(s.id,[s.status],'NEEDS_REVIEW',{invalidated:true,validationErrors:[reason]});else this.store.audit(s.id,'SOURCE_CHANGED_AFTER_SUBMISSION',{reason});}}
   assertForm(s){const settings=this.store.settings();if(!s||!pending.includes(s.status)||s.invalidated)throw new Error('This proposal is not available for a BUY order');if(this.closed||this.listenerFaulted||!settings.enabled||!channelIds(settings).includes(String(s.telegramChatId)))throw new Error('Enable Telegram receiving and reconnect before using this form');if(!fresh(s,settings))throw new Error('Signal expired; use a fresh call');return settings;}
   async prepare(id,{lots,stopLossAmount}={}){const s=this.store.get(id),settings=this.assertForm(s),generation=this.generation;
     const instrument=await this.resolver.resolve(s.parsedSignal,s.expirySnapshot);const amount=stopLossAmount??s.stopLossAmount??settings.defaultStopLossAmount;
@@ -81,7 +112,7 @@ class SignalManager{
     if(Object.keys(body).length!==keys.length||keys.some(key=>body[key]!==proposal.order[key]))throw new Error('Order must match the prepared BUY format; only lots, stop-loss amount or the explicit MARKET BUY format may change');
     const current=this.store.get(id);this.assertForm(current);
     if(generation!==this.generation||current.orderProposal?.id!==proposalId)throw new Error('Proposal changed; review again');this.assertOwnership?.();
-    this.change(id,['PENDING_APPROVAL'],'APPROVED',{orderProposal:proposal,lots,quantity:body.quantity,stopLossAmount:body.stoploss,approvedAt:new Date().toISOString(),estimatedRisk:null});
+    this.change(id,['PENDING_APPROVAL'],'APPROVED',{executionSource:'TELEGRAM_APPROVED',orderProposal:proposal,lots,quantity:body.quantity,stopLossAmount:body.stoploss,approvedAt:new Date().toISOString(),estimatedRisk:null});
     this.change(id,['APPROVED'],'ORDER_SUBMITTING',{submissionStartedAt:new Date().toISOString()});
     // Delegate to the exact existing controller once. No quote, margin or risk layer.
     let code=200,sent=false;
@@ -90,14 +121,15 @@ class SignalManager{
       let telegramSignal;try{telegramSignal=this.change(id,['ORDER_SUBMITTING'],status,{brokerOrderId:orderid,executionError:status==='EXECUTION_UNKNOWN'?'Placement outcome unknown. Check Traderobot orders; do not submit again.':status==='REJECTED'?(payload.error||payload.message||'Order rejected'):null});}catch(_){/* A committed broker request must never be retried if recording fails. */}
       return res.status(code).json({...payload,...(telegramSignal?{telegramSignal}:{})});
     }};
+    req.executionContext={source:'TELEGRAM_APPROVED',signalId:id};
     try{await placeOrder(req,response);}catch(_){if(!sent){try{this.change(id,['ORDER_SUBMITTING'],'EXECUTION_UNKNOWN',{executionError:'Placement outcome unknown. Check Traderobot orders; do not submit again.'});}catch(_){}res.status(502).json({success:false,error:'Placement outcome unknown; check Traderobot orders before any new order'});}}
   }
   async tick(){if(this.busy)return;this.busy=true;try{
     const trades=this.getTrades();for(const s of this.store.active()){
       if(!s.brokerOrderId||!['ORDER_SUBMITTED','PARTIALLY_FILLED','EXECUTION_UNKNOWN'].includes(s.status))continue;
       const trade=trades.find(t=>String(t.orderid)===s.brokerOrderId);if(!trade)continue;
-      const state=String(trade.trade_status||trade.status||'').toLowerCase();const target=['running','closing','closed','complete'].includes(state)?'FILLED':state==='rejected'?'REJECTED':['cancelled','canceled'].includes(state)?'CANCELLED':null;
-      if(target&&target!==s.status)this.change(s.id,[s.status],target);
+      const state=String(trade.trade_status||trade.status||'').toLowerCase();const target=Number(trade.entry_filled_quantity)>0&&Number(trade.entry_filled_quantity)<Number(trade.entry_requested_quantity)&&state!=='closed'?'PARTIALLY_FILLED':['running','closing','closed','complete'].includes(state)?'FILLED':state==='rejected'?'REJECTED':['cancelled','canceled'].includes(state)?'CANCELLED':null;
+      if(target&&target!==s.status)this.change(s.id,[s.status],target,{...(s.executionSource==='TELEGRAM_AUTO'?{automation:{...s.automation,decision:target==='FILLED'?'AUTOMATICALLY_EXECUTED':target,reason:target==='FILLED'?'Automatically executed':target==='PARTIALLY_FILLED'?'Partially filled — live inventory managed':target}}:{}),executedPrice:Number(trade.buy_price)||null,executedQuantity:Number(trade.entry_filled_quantity??trade.quantity)||0,slippage:s.executionSource==='TELEGRAM_AUTO'&&Number.isFinite(Number(s.automation?.ltp))?Number(trade.buy_price)-Number(s.automation.ltp):null});
     }
   }finally{this.busy=false;}}
 }

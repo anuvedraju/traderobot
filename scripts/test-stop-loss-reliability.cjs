@@ -8,7 +8,7 @@ function load(file, mocks) {
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
     module, exports: module.exports, __dirname: path.dirname(path.resolve(file)),
-    require: name => mocks[name] || require(name), setTimeout() { return 1; }, clearTimeout() {},
+    require: name => mocks[name] || require('./helpers/refactorModules.cjs').resolve(name) || require(name), setTimeout() { return 1; }, clearTimeout() {},
     console: { log() {}, warn() {}, error() {} },
   });
   return module.exports;

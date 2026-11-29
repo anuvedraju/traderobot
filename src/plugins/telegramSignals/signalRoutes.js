@@ -13,6 +13,8 @@ function createRoutes(manager) {
   router.delete("/push-devices",handle(req => manager.push.unregister(req.body?.token)));
   router.get("/settings",handle(() => manager.store.settings()));
   router.put("/settings",handle(req => manager.updateSettings(req.body)));
+  router.get("/automation/status",handle(() => manager.automation?.status() || {enabled:false,ready:false,blockReason:"Automation unavailable"}));
+  router.get("/automation/executions",handle(() => manager.store.list().filter(s=>s.executionSource==='TELEGRAM_AUTO'||s.automation)));
   router.get("/status",handle(() => manager.status()));
   router.get("/expiries",handle(() => manager.resolver.expiries()));
   router.get("/signals",handle(() => manager.store.visibleList()));

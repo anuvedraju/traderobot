@@ -36,10 +36,20 @@ function addTrade(order = {}) {
   if (existing) {
     if (order.order_source === "Traderobot" || order.ordertag === "Traderobot") {
       const updates = { ordertag: "Traderobot", order_source: "Traderobot" };
+      for (const key of ["execution_source", "telegram_signal_id", "execution_tag"]) {
+        if (order[key] != null) updates[key] = order[key];
+      }
       // The fill feed may create this entry before the HTTP response arrives.
       // Apply its requested risk settings without resetting broker fill/state.
       if (!["closed", "cancelled", "rejected", "closing"].includes(existing.trade_status)) {
-        if (order.stop_loss != null && !existing.stop_loss_manual) updates.stop_loss = stopLossAmount(order.stop_loss);
+        if (order.stop_loss != null && !existing.stop_loss_manual) {
+          const requested = stopLossAmount(order.stop_loss);
+          // An unattributed broker fill starts at the external-import default.
+          // Replace that default with the submitted amount; otherwise preserve
+          // a stop already tightened by live management before the response.
+          updates.stop_loss = existing.order_source !== "Traderobot" && existing.stop_loss === 2000
+            ? requested : Math.min(requested, stopLossAmount(existing.stop_loss));
+        }
         if (order.take_profit !== undefined) {
           updates.take_profit = order.take_profit != null && order.take_profit !== "" &&
             Number.isFinite(Number(order.take_profit)) ? Number(order.take_profit) : null;
@@ -56,6 +66,9 @@ function addTrade(order = {}) {
     tradingsymbol,
     ordertag: order.ordertag || "",
     order_source: order.order_source === "Traderobot" || order.ordertag === "Traderobot" ? "Traderobot" : "angelone",
+    execution_source: order.execution_source || "MANUAL",
+    telegram_signal_id: order.telegram_signal_id || null,
+    execution_tag: order.execution_tag || null,
     symboltoken: token,
     exchange: order.exchange || "NSE",
     orderid: order.orderid || null,
@@ -83,6 +96,9 @@ function addTrade(order = {}) {
       {
         orderid: order.orderid,
         transactiontype: type,
+        execution_source: order.execution_source || "MANUAL",
+        telegram_signal_id: order.telegram_signal_id || null,
+        execution_tag: order.execution_tag || null,
         price: order.buy_price || order.price || 0,
         quantity: order.quantity || 1,
       },
@@ -109,7 +125,8 @@ function addTrade(order = {}) {
     const orders = Array.isArray(entry.currentOrder) ? entry.currentOrder : [];
     entry.currentOrder = [...orders.filter(current => current.transactiontype === "SELL"), {
       orderid: order.orderid, transactiontype: "SELL", ordertag: order.ordertag || "",
-      order_source: tradeData.order_source, price: order.sell_price || order.price || 0,
+      order_source: tradeData.order_source, execution_source: tradeData.execution_source,
+      telegram_signal_id: tradeData.telegram_signal_id, execution_tag: tradeData.execution_tag, price: order.sell_price || order.price || 0,
       quantity: order.quantity || 1, variety: order.variety || "NORMAL", status: order.trade_status || "pending",
     }];
     entry.updatedAt = new Date();
@@ -136,9 +153,22 @@ function updateTrade(identifier, updates = {}) {
   if (!identifier || !Object.keys(updates).length) return;
 
   const id = identifier.toString();
-  const trade = trades.find((t) => String(t.orderid) === id) ||
-    [...trades].reverse().find((t) => t.symboltoken === id && !["closed", "cancelled", "rejected"].includes(t.trade_status)) ||
-    [...trades].reverse().find((t) => t.symboltoken === id);
+  // Exact entry identity wins. Legacy token fallback prefers the newest active
+  // entry, then the newest history entry, without copying/reversing the store.
+  let trade = trades.find((t) => String(t.orderid) === id);
+  let latestTokenTrade;
+  if (!trade) {
+    for (let index = trades.length - 1; index >= 0; index--) {
+      const candidate = trades[index];
+      if (candidate.symboltoken !== id) continue;
+      if (!latestTokenTrade) latestTokenTrade = candidate;
+      if (!["closed", "cancelled", "rejected"].includes(candidate.trade_status)) {
+        trade = candidate;
+        break;
+      }
+    }
+    trade = trade || latestTokenTrade;
+  }
   if (!trade) return console.warn(`⚠️ Trade not found for ${id}`);
 
   const wasClosed = isClosedTrade(trade);
@@ -218,7 +248,7 @@ function updatePnL(symboltoken, ltp) {
 }
 // Keep rounding at the total-position level, exactly as before.
 function calculatePositionPnL(trade, price) {
-  return Number(((price - trade.buy_price) * trade.quantity).toFixed(2));
+  return Number(((price - trade.buy_price) * trade.quantity + Number(trade.realized_profit_loss || 0)).toFixed(2));
 }
 
 function setPnL(symboltoken, price) {
@@ -261,13 +291,48 @@ function clearTrades() {
   console.log("🧹 Cleared all trades.");
 }
 
+// Recovery is explicit: importing this module must never activate an old intent.
+function readTradeSnapshot() {
+  try {
+    const snapshot = JSON.parse(fs.readFileSync(FILE_PATH, "utf-8"));
+    if (!Array.isArray(snapshot)) throw new Error("Trade snapshot must be an array");
+    const ids = new Set();
+    for (const trade of snapshot) {
+      if (!trade || !trade.symboltoken || !trade.tradingsymbol || !trade.orderid ||
+          !Number.isFinite(Number(trade.quantity)) || Number(trade.quantity) < 0 || ids.has(String(trade.orderid))) {
+        throw new Error("Trade snapshot contains an invalid or duplicate entry");
+      }
+      ids.add(String(trade.orderid));
+    }
+    return snapshot;
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+function restoreTrades(snapshot, { reconciled = false } = {}) {
+  if (reconciled) trades = trades.filter(trade => !trade.recovery_placeholder);
+  for (const row of snapshot) {
+    const existing = trades.find(trade => String(trade.orderid) === String(row.orderid));
+    // Reconciliation passes a snapshot merged with current live state after its
+    // last await. Ordinary restore never overwrites newer in-memory events.
+    if (existing && !reconciled) continue;
+    const trade = existing || { ...row, symboltoken: String(row.symboltoken) };
+    if (existing) Object.assign(trade, row);
+    else trades.push(trade);
+    if (!["closed", "cancelled", "rejected"].includes(trade.trade_status)) subscribeTokens(trade.symboltoken, trade.exchange);
+    emitTrade(trade);
+  }
+  scheduleSave();
+}
+
 // Bound the wait from the first dirty update. Resetting on every tick could
 // postpone persistence forever on an active feed.
 function scheduleSave() {
   if (saveTimer) return;
   saveTimer = setTimeout(saveToFile, SAVE_INTERVAL_MS);
 }
-function saveToFile() {
+function saveToFile(throwOnError = false) {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
   try {
@@ -278,11 +343,16 @@ function saveToFile() {
     fs.renameSync(temporaryPath, FILE_PATH);
   } catch (err) {
     console.error("❌ Save trades error:", err.message);
+    if (throwOnError) throw err;
   }
 }
+function flushTradeSnapshot() { saveToFile(true); }
 
 module.exports = {
   addTrade,
+  readTradeSnapshot,
+  restoreTrades,
+  flushTradeSnapshot,
   updateTrade,
   updatePnL,
   setPnL,

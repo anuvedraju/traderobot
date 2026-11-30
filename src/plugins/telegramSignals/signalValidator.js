@@ -1,7 +1,7 @@
 const { AUTO_FIELDS, validateAutoField } = require('../../modules/automation/settings');
 const { channelIds } = require("./sources");
 const retired = ['killSwitch','maxLots','maxRiskPerTrade','maxSpreadPercent','slippageBufferPercent','transactionCostBuffer'];
-function cleanSettings(settings) { const next={...settings};for(const key of retired)delete next[key];next.telegramChannelIds=channelIds(next);next.telegramChannelId=next.telegramChannelIds[0] || "";return next; }
+function cleanSettings(settings) { const next={...settings};for(const key of ['niftyMaxLateEntryPoints','bankniftyMaxLateEntryPoints','sensexMaxLateEntryPoints'])next[key]??=next.maxLateEntryPoints??2;for(const key of retired)delete next[key];next.telegramChannelIds=channelIds(next);next.telegramChannelId=next.telegramChannelIds[0] || "";return next; }
 function validateSettings(input, previous) {
   const next=cleanSettings(previous);
   const allowed=['enabled','telegramChannelId','telegramChannelIds','bankniftyExpiry','niftyExpiry','sensexExpiry','defaultLots','defaultStopLossAmount','maxSignalAgeSeconds',...AUTO_FIELDS];

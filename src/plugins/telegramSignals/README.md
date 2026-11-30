@@ -45,7 +45,7 @@ validates and persists these additional fields in the same SQLite database:
 - `autoTradingEnabled`: false by default. The switch sends only this field and
   waits for backend confirmation. No Telegram restart is needed.
 - `cancelPreviousAutoOrders`: false by default.
-- `maxLateEntryPoints`: defaults to 2; finite 0–1000 option-premium points.
+- `niftyMaxLateEntryPoints`, `bankniftyMaxLateEntryPoints`, and `sensexMaxLateEntryPoints`: independent finite 0–1000 option-premium points. Existing configurations inherit the previous shared `maxLateEntryPoints` value (default 2) for each instrument until saved separately. Zero is supported. These limits apply only to ABOVE entries, never ranges.
 - `autoMaxSignalAgeSeconds`: defaults to 60; whole seconds 1–3600. The effective
   automatic age limit is the smaller of this value and the existing receiving
   freshness setting `maxSignalAgeSeconds`.

@@ -6,7 +6,8 @@ function decideEntry(parsed, ltp, settings, proposal, now = Date.now()) {
   }
   let market = false, ceiling;
   if (parsed.entryType === 'ABOVE') {
-    ceiling = parsed.entryPrice + settings.maxLateEntryPoints;
+    const key = {NIFTY:'niftyMaxLateEntryPoints',BANKNIFTY:'bankniftyMaxLateEntryPoints',SENSEX:'sensexMaxLateEntryPoints'}[parsed.underlying];
+    ceiling = parsed.entryPrice + (settings[key] ?? settings.maxLateEntryPoints);
     if (price > ceiling) return { skip: 'PRICE_EXCEEDED', reason: 'Skipped — price exceeded entry tolerance' };
     market = price > parsed.entryPrice;
   } else if (parsed.entryType === 'RANGE') {

@@ -27,6 +27,10 @@ function createTradeActionHandler({ socket, getTrades, updateTrade, closeTrade, 
       console.log(`📝 Frontend requested action → ${tokenStr}`, type);
 
       switch (type) {
+        case "first_peak_autoclose":
+          if (typeof data.enabled !== "boolean") return;
+          updateTrade(identifier, { first_peak_autoclose: data.enabled });
+          break;
         case "take_profit": {
           const value = data.take_profit;
           const takeProfit = value == null || value === "" ? null : Number(value);

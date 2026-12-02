@@ -8,6 +8,8 @@ function createPositionStrategy({
   logger,
 }) {
   const console = logger;
+  const firstPeak = 1800;
+  const secondPeak = 1500;
 
   // All tick-driven management, in execution order. Amounts are total-position
   // PnL in rupees. BFO and NFO use the same rules and thresholds.
@@ -22,11 +24,11 @@ function createPositionStrategy({
     const stopLossRupees = Number(trade.stop_loss ?? 800);
     const reachedExchangePeak =
       (trade.exchange === "BFO" || trade.exchange === "NFO") &&
-      trade.highest_profit > 1800;
+      trade.highest_profit > firstPeak;
 
     const reachedExchangePeakNear =
       (trade.exchange === "BFO" || trade.exchange === "NFO") &&
-      trade.highest_profit > 1500;
+      trade.highest_profit > secondPeak;
       
 
     // Stop-loss exit also tightens the stored SL and starts the search cooldown.
@@ -81,7 +83,7 @@ function createPositionStrategy({
 
     // Existing peak exit is immediate; it does not wait for the pullback floor.
     // Preserve its submission sequence separately from the guarded exits above.
-    if (reachedExchangePeak) {
+    if (reachedExchangePeak && trade.first_peak_autoclose !== false) {
       console.log(`🔒 Tightening stop-loss for ${symboltoken} to ₹10`);
       updateTrade(tradeIdentifier, { stop_loss: 10 });
       closeTrade(tradeIdentifier);

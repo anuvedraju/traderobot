@@ -81,6 +81,7 @@ function addTrade(order = {}) {
     last_traded_price: 0,
     profit_loss: 0,
     highest_profit: 0,
+    first_peak_autoclose: true,
     limit_sell_price: Number(order.limit_sell_price) || null,
     stop_loss: stopLossAmount(order.stop_loss),
     take_profit:

@@ -310,6 +310,7 @@ exports.getAllOrders = async (req, res) => {
       .map(local => String(local.orderid)));
     const orders = (response?.data || []).map(order => ({
       ...order,
+      execution_mode: "LIVE",
       order_source: order.ordertag === "Traderobot" || traderobotOrderIds.has(String(order.orderid))
         ? "Traderobot" : "angelone",
     }));
@@ -318,3 +319,15 @@ exports.getAllOrders = async (req, res) => {
     return sendError(res, err, "Failed to fetch orders:");
   }
 };
+
+// Preserve legacy callers while enforcing mode at every mutation boundary.
+for (const name of ['placeOrder','modifyOrder','cancelOrder','sellMarket']) {
+  const handler = exports[name];
+  exports[name] = (req,res) => {
+    const input = req.body || {};
+    if ((input.execution_mode != null && input.execution_mode !== 'LIVE') ||
+        [input.orderid,input.entry_orderid,input.token].some(id => String(id || '').startsWith('PAPER-')))
+      return res.status(400).json({success:false,error:'Live routes accept LIVE execution only'});
+    return handler(req,res);
+  };
+}

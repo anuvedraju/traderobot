@@ -16,6 +16,9 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+// Paper routes are independently authenticated; they never dispatch to live execution.
+app.use("/api/paper", requireFrontendApiKey, require("./paperTrading/routes").routes());
+
 // Register all routes
 app.use("/api/auth", authRoutes);
 app.use("/api/order", requireFrontendApiKey, orderRoutes);

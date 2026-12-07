@@ -26,6 +26,8 @@ async function startServer() {
     );
     
     const io = initSocketServer(server);
+    try { require("./src/paperTrading/runtime").getRuntime().emit = (event, data) => io.emit(event, data); }
+    catch (error) { console.error("Paper trading unavailable:", error.message); }
 
     server.on("error", (err) => {
       if (err.code === "EADDRINUSE") {

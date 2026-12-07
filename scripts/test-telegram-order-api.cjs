@@ -1,8 +1,9 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const vm=require('node:vm');
-function fixture(){const handlers={};let manual=0,tagged=0,loads=0,available=true;const router={post:(p,fn)=>{handlers[p]=fn;},get:()=>{}};
+function fixture(){const handlers={};let manual=0,tagged=0,loads=0,available=true;const router={use:()=>{},post:(p,fn)=>{handlers[p]=fn;},get:()=>{}};
  const controller={placeOrder:(_req,res)=>{manual++;return res.status(200).json({success:true});},modifyOrder:()=>{},cancelOrder:()=>{},sellMarket:()=>{},getAllOrders:()=>{}};
- const manager={placeBuy:async(req,res,place)=>{tagged++;assert.equal(place,controller.placeOrder);return place(req,res);}};
+ const manager={placeBuy:async(req,res,place)=>{tagged++;assert.equal(typeof place,'function');return place(req,res);}};
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/routes/orderRoutes.js'),'utf8'),{module:{exports:{}},require:name=>{
+  if(name==='../modules/execution/interface')return require('../src/modules/execution/interface');
   if(name==='express')return {Router:()=>router};if(name==='../controllers/orderController')return controller;
   if(name==='../plugins/telegramSignals'){loads++;if(!available)throw new Error('Optional plugin unavailable');return {getManager:()=>manager};}throw new Error(name);
  }});

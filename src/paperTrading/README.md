@@ -1,0 +1,123 @@
+# Paper trading
+
+The web Paper trading dashboard and mobile Paper tab use only `/api/paper/*`.
+Start the backend normally. Paper trading is disabled initially. Enable paper
+entries in this dashboard, select an exact unexpired option contract, wait for a
+fresh market tick, and submit a virtual order. Live controls continue to use their
+existing routes; enabling paper never redirects a live BUY button.
+
+## Architecture and boundaries
+
+- `engine.js`: deterministic, synchronous ledger and virtual order matching;
+  imports only the execution interface and the existing pure position strategy.
+  It has no broker client, live trade store, or live execution emitter.
+- `storage.js`: exclusive process lock, atomically replaced/fsynced JSON ledger.
+  Orders, fills, capital, reservations, signal deduplication and logs commit
+  together. A storage failure stops execution. Invalid snapshots fail closed.
+- `runtime.js`: consumes Angel One SNAP_QUOTE ticks and read-only instrument
+  metadata. It subscribes in mode 3, separately from live mode-1 subscriptions.
+  The official market packet parser exposes best bid/ask and quantities.
+- `routes.js`: API-key protected paper-only endpoints. Every mutation requires
+  `execution_mode: PAPER`. Contract metadata is resolved on the server.
+- `../modules/execution/interface.js`: explicit mode-specific place/modify/cancel
+  adapters. Failures cannot fall through to another execution mode.
+- Live HTTP controllers/routes, live store, live socket actions and broker order
+  lifecycle reject paper modes and identities. Legacy live clients without an
+  explicit mode remain LIVE. New live state has `execution_mode: LIVE`.
+
+Paper positions and orders have separate `PAPER-P-` and `PAPER-O-` IDs. Users
+cannot change identities, contracts, side, quantity or execution mode of an
+existing order. Pending entry limit/trigger prices can be modified; changing lots
+requires cancellation and a new intent. Position risk controls allow manual SL,
+profit pullback floor, 50%/70% trailing and first-peak auto-close selection.
+
+## Matching and account model
+
+Long NFO/BFO index-option BUY entries support MARKET, LIMIT, STOPLOSS_LIMIT and
+STOPLOSS_MARKET. Triggered entries remain triggered through pullbacks. Matching
+waits for configured latency and a subsequent fresh tick; it never fills from
+historical prices at placement or after reconnect. Prices use ask for BUY and bid
+for SELL, adverse configured slippage, and adverse tick rounding. A limit price is
+never violated. Displayed quantity is shared across all virtual orders on a tick,
+with whole-lot partial fills. Empty displayed depth permits no fill. Without depth,
+configurable synthetic spread and per-tick lot participation are used and logged
+as estimates. Duplicate/out-of-order sequence updates cannot refill an order.
+
+This is full-premium simulation, without short selling or leveraged margin.
+Available cash deducts premium and estimated charges; pending BUY orders reserve
+capital. Actual fill prices are checked against capital again. Brokerage is
+charged once per virtual order across partial fills. A positive brokerageBps
+selects turnover-based brokerage capped at the configured brokerage amount; zero
+uses flat brokerage. Charge components include exchange
+fees, SEBI fees, GST, sell-side STT and buy-side stamp duty. Rates are configurable
+simulation assumptions, not an authoritative current tax calculator. Default sell
+STT is 15 basis points (0.15%), reflecting the rate effective April 2026; see
+[NSE STT rates](https://www.nseindia.in/static/products-services/equity-derivatives-securities-transaction-tax).
+Exchange charges are venue-specific configurable estimates. Initial defaults
+follow the [Angel One pricing schedule](https://www.angelone.in/exchange-transaction-charges)
+checked on 4 December 2026. Promotions and per-contract exceptions are not modeled. Charges are
+accounted separately; the reused live strategy evaluates gross position P&L, as
+it does for live positions. Account P&L includes simulated charges.
+
+Entry conditions reuse `decideEntry` and exact Telegram proposals. Position exits
+reuse `createPositionStrategy` through paper-only dependency injection, including
+existing total-rupee stops, peak exits, profit floors, cooldown and percent trailing.
+Stop-losses trigger exit intentions; fills on subsequent ticks may gap beyond the
+stop. An exit cancels any unfilled entry remainder. Repeated exits share a single
+pending virtual SELL. Disabling paper entries cancels pending BUY remainders while
+retaining the management of existing virtual positions and pending SELL exits.
+
+## Telegram and automation
+
+The existing authenticated Telegram receiver supplies parsed signals, without
+changing live approval states. Paper signals, deduplication keys and execution
+records are persisted independently. Paper automation, lots, stop amount, expiry,
+late-entry tolerance, signal age, price protection and previous-order cancellation
+are independent of live automation settings. Paper entries are disabled by default.
+
+Configure Telegram receiving/sources using the existing Telegram settings. Live
+and paper share this receiver and its source universe. Paper automation does not
+independently log into Telegram. Manual paper execution is available on each paper
+signal card. Source edits/deletions cancel unfilled virtual entries. No quote or
+resolver error can invoke live execution. Disable/settings changes racing an
+asynchronous contract lookup are rechecked before committing a paper order.
+
+## Persistence, reset and operations
+
+Runtime state is `traderobot/var/paperTrading/state.json`, excluded by the existing
+`var/` ignore rule. Back up this file while stopped. One backend process owns the
+paper account; a live owner prevents another paper writer. A stale PID lock is
+reclaimed only after proving the old process no longer exists. PID ambiguity or
+snapshot corruption requires operator review; never silently reset data.
+
+On restart, positions and pending orders are restored and resubscribed. Quote
+caches are discarded, and fills wait for a fresh, connected tick. Pending orders
+are not replayed into the live broker. No missed-market/backdated fills are inferred.
+
+Capital changes and history deletion require typing `RESET PAPER TRADING` in the
+reset section. Close all virtual positions and cancel pending entries first. Reset
+clears virtual order/position history and changes capital; audit records and signal
+idempotency tombstones remain to prevent replay. It never touches live history.
+The API exposes the latest 200 audit records; the snapshot retains the full log.
+
+## Verification
+
+Run with the Node version matching the installed native dependencies (Node 20 in
+this workspace):
+
+```
+node scripts/test-paper-trading.cjs
+node scripts/test-paper-runtime.cjs
+node scripts/run-tests.cjs
+```
+
+Web: `CI=true npm test -- --watchAll=false --watchman=false --runInBand` and
+`npm run build`. Mobile: `npm run typecheck` and `npm test` (includes production
+paper-screen handler checks).
+
+Remaining limits: no exchange queue-position model, full-depth sweep, exact tax
+rounding, portfolio/SPAN margin, independent Telegram receiver, or distributed
+paper ledger. Only long index options are currently supported. Idle contract-preview subscriptions expire after five minutes; up to 100 paper
+contracts may be watched concurrently. Live mode-1 subscriptions are unaffected. No real broker order
+is needed for tests; real-session market-data and device visual smoke testing are
+still required before relying on the simulator for comparisons with live results.

@@ -40,6 +40,10 @@ async function boot({ app, io, instrumentService, database } = {}) {
     push = new ProposalPush(store); push.start(); manager.push = push;
     manager.emit = (event, data) => {
       socket.emit(event, data);
+      if (event === "telegram:newSignal" || event === "telegram:signalUpdated") {
+        try { const paper = require("../../paperTrading/runtime").getRuntime(); if (event === "telegram:newSignal" || data.invalidated) paper.observe(data); }
+        catch (error) { console.error("Paper signal intake:", error.message); }
+      }
       if (event === 'telegram:newSignal') {
         try { push.enqueue(data); } catch (_) { console.warn('[Push] Could not queue proposal'); }
       }

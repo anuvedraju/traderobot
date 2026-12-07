@@ -19,6 +19,7 @@ function stopLossAmount(value) {
  * Add a new trade and subscribe to its token feed.
  */
 function addTrade(order = {}) {
+  if ((order.execution_mode != null && order.execution_mode !== "LIVE") || String(order.orderid || "").startsWith("PAPER-")) throw new Error("Paper order forbidden in live store");
   const { symboltoken, tradingsymbol, transactiontype } = order;
 
   if (!symboltoken || !tradingsymbol) {
@@ -63,6 +64,7 @@ function addTrade(order = {}) {
 
   // ✅ Common structure for every trade/order
   const tradeData = {
+    execution_mode: "LIVE",
     tradingsymbol,
     ordertag: order.ordertag || "",
     order_source: order.order_source === "Traderobot" || order.ordertag === "Traderobot" ? "Traderobot" : "angelone",
@@ -95,6 +97,7 @@ function addTrade(order = {}) {
     updatedAt: new Date(),
     currentOrder: [
       {
+        execution_mode: "LIVE",
         orderid: order.orderid,
         transactiontype: type,
         execution_source: order.execution_source || "MANUAL",
@@ -125,7 +128,7 @@ function addTrade(order = {}) {
     }
     const orders = Array.isArray(entry.currentOrder) ? entry.currentOrder : [];
     entry.currentOrder = [...orders.filter(current => current.transactiontype === "SELL"), {
-      orderid: order.orderid, transactiontype: "SELL", ordertag: order.ordertag || "",
+      execution_mode: "LIVE", orderid: order.orderid, transactiontype: "SELL", ordertag: order.ordertag || "",
       order_source: tradeData.order_source, execution_source: tradeData.execution_source,
       telegram_signal_id: tradeData.telegram_signal_id, execution_tag: tradeData.execution_tag, price: order.sell_price || order.price || 0,
       quantity: order.quantity || 1, variety: order.variety || "NORMAL", status: order.trade_status || "pending",
@@ -151,6 +154,8 @@ function addTrade(order = {}) {
  * Update existing trade fields.
  */
 function updateTrade(identifier, updates = {}) {
+  if (String(updates.orderid || "").startsWith("PAPER-")) throw new Error("Paper identity forbidden in live state");
+  if ((updates.execution_mode != null && updates.execution_mode !== "LIVE") || String(identifier || "").startsWith("PAPER-")) throw new Error("Immutable LIVE execution mode");
   if (!identifier || !Object.keys(updates).length) return;
 
   const id = identifier.toString();
@@ -314,6 +319,8 @@ function readTradeSnapshot() {
 function restoreTrades(snapshot, { reconciled = false } = {}) {
   if (reconciled) trades = trades.filter(trade => !trade.recovery_placeholder);
   for (const row of snapshot) {
+    if ((row.execution_mode != null && row.execution_mode !== "LIVE") || String(row.orderid || "").startsWith("PAPER-")) throw new Error("Paper snapshot forbidden in live recovery");
+    row.execution_mode = "LIVE";
     const existing = trades.find(trade => String(trade.orderid) === String(row.orderid));
     // Reconciliation passes a snapshot merged with current live state after its
     // last await. Ordinary restore never overwrites newer in-memory events.

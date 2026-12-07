@@ -181,9 +181,10 @@ function initSocketServer(httpServer) {
   });
 
   feedEmitter.on("orderUpdate", (order) => {
-    if (!order) return;
-    const sym = order.symboltoken?.toString() || order.tradingsymbol;
-    if (sym) io.to(sym).emit("orderUpdate", order);
+    if (!order || order.execution_mode === "PAPER" || String(order.orderid || "").startsWith("PAPER-")) return;
+    // New broker/app or automated orders can belong to symbols no client has
+    // subscribed to yet. Account order discovery must not depend on quote rooms.
+    io.emit("orderUpdate", { ...order, execution_mode: "LIVE" });
   });
 
   feedEmitter.on("feedStatus", (status) => {
@@ -196,7 +197,7 @@ function initSocketServer(httpServer) {
   const pendingTrades = new Map();
   const timers = new Map();
   tradeEmitter.on("tradeUpdated", (trade) => {
-    if (!trade?.symboltoken) return;
+    if (!trade?.symboltoken || trade.execution_mode === "PAPER" || String(trade.orderid || "").startsWith("PAPER-")) return;
     const symboltoken = normalizeToken(trade.symboltoken);
     const exchange = activeSubscriptions.get(symboltoken) || normalizeExchange(trade.exchange);
     const { shouldUnsubscribe, isTradeExisting } = shouldUnsubscribeToken(symboltoken);

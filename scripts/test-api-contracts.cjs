@@ -67,10 +67,23 @@ function response() {
   res = response(); await controller.placeOrder({ body: payload }, res);
   assert.equal(res.code, 500); assert.equal(submissions.filter(value => value === 'ambiguous').length, 1, 'controller must not retry');
 
+  // Paper mode and IDs cannot reach broker mutations through ANY live controller.
+  const beforePaperAttempts = submissions.length;
+  for (const name of ['placeOrder','modifyOrder','cancelOrder','sellMarket']) {
+    const blocked = response();
+    await controller[name]({body:{...payload,execution_mode:'PAPER'}},blocked);
+    assert.equal(blocked.code,400);
+    const wrongId = response();
+    await controller[name]({body:{...payload,execution_mode:'LIVE',orderid:'PAPER-O-foreign'}},wrongId);
+    assert.equal(wrongId.code,400);
+  }
+  assert.equal(submissions.length,beforePaperAttempts);
+
   // Route paths and methods used by both released clients remain unchanged.
   const routes = [];
   const router = Object.fromEntries(['get', 'post', 'delete'].map(method => [method, (path) => routes.push(`${method.toUpperCase()} ${path}`)]));
-  load('src/routes/orderRoutes.js', { express: { Router: () => router }, '../controllers/orderController': controller });
+  router.use = () => {};
+  load('src/routes/orderRoutes.js', { '../modules/execution/interface': require('../src/modules/execution/interface'), express: { Router: () => router }, '../controllers/orderController': controller });
   assert.deepEqual(routes, ['POST /place', 'POST /modify', 'POST /cancel', 'POST /sellmarket', 'GET /book']);
   for (const [file, dependency, handlers] of [
     ['tradesRoutes', 'tradesController', { getTradeBookData() {}, deleteClosedTrades() {} }],

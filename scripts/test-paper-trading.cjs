@@ -1,0 +1,74 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const { PaperEngine } = require('../src/paperTrading/engine');
+const { PaperStorage } = require('../src/paperTrading/storage');
+const { executionInterface, liveRequestGuard } = require('../src/modules/execution/interface');
+const c = { symboltoken:'123', tradingsymbol:'SENSEX_TEST', exchange:'BFO', lotSize:20, tickSize:0.05 };
+function fixture(patch={}) {
+ let time=100000, sequence=0, disk;
+ const storage={read:()=>disk,write:s=>{disk=structuredClone(s)}};
+ const e=new PaperEngine({storage,now:()=>time});
+ e.configure({enabled:true,latencyMs:0,slippageBps:0,spreadBps:0,brokerage:0,exchangeBps:0,bfoExchangeBps:0,ipftBps:0,sebiBps:0,gstPercent:0,sttSellBps:0,stampBuyBps:0,...patch});e.setConnected(true);
+ const tick=(price,extra={})=>e.onTick({...c,price,at:time,sequence:++sequence,...extra});tick(100);
+ const place=(input={})=>e.execution.place({execution_mode:'PAPER',clientOrderId:`test-intent-${++sequence}`,contract:c,ordertype:'MARKET',lots:1,stoploss:800,...input});
+ return {e,storage,tick,place,advance:ms=>{time+=ms},now:()=>time};
+}
+for(const type of ['MARKET','LIMIT','STOPLOSS_LIMIT','STOPLOSS_MARKET']) {
+ const f=fixture();f.place({ordertype:type,price:type.includes('LIMIT')?110:0,triggerprice:type.startsWith('STOPLOSS')?105:0});
+ f.tick(100);assert.equal(f.e.state.orders[0].filled,type.startsWith('STOPLOSS')?0:20);
+ if(type.startsWith('STOPLOSS')){f.tick(106);assert.equal(f.e.state.orders[0].filled,20)}assert.equal(f.e.state.positions.length,1);
+}
+{
+ const f=fixture({latencyMs:500});f.place();f.tick(100);assert.equal(f.e.state.positions.length,0);f.advance(500);f.tick(101);assert.equal(f.e.state.positions[0].buy_price,101);
+}
+{
+ const f=fixture();const o=f.place({ordertype:'LIMIT',price:90});f.tick(100);assert.equal(f.e.state.positions.length,0);f.e.execution.modify({execution_mode:'PAPER',orderid:o.orderid,price:105});f.tick(100);assert.equal(f.e.state.positions.length,1);
+ assert.throws(()=>f.e.execution.modify({execution_mode:'LIVE',orderid:o.orderid,price:99}));
+}
+{
+ const f=fixture();const o=f.place({ordertype:'LIMIT',price:90});f.e.execution.cancel({execution_mode:'PAPER',orderid:o.orderid});f.tick(80);assert.equal(f.e.state.positions.length,0);
+}
+{
+ const f=fixture();const a=f.place({clientOrderId:'duplicate-intent'}),b=f.place({clientOrderId:'duplicate-intent'});assert.equal(a.orderid,b.orderid);assert.equal(f.e.state.orders.length,1);assert.throws(()=>f.place({clientOrderId:'duplicate-intent',lots:2}),/Idempotency/);assert.throws(()=>f.place({execution_mode:'LIVE'}));
+}
+{
+ const f=fixture();assert.throws(()=>f.place({lots:1000}),/capital/);assert.equal(f.e.state.orders.length,0);f.advance(3000);assert.throws(()=>f.place(),/Fresh/);f.e.setConnected(false);f.tick(100);assert.throws(()=>f.place(),/Fresh/);
+}
+{
+ const f=fixture();f.place({lots:2});f.tick(101,{ask:102,bid:100,askQty:20,bidQty:20});assert.equal(f.e.state.orders[0].filled,20);assert.equal(f.e.state.positions[0].buy_price,102);f.tick(102,{ask:103,bid:101,askQty:20,bidQty:20});assert.equal(f.e.state.orders[0].filled,40);assert.equal(f.e.state.positions[0].buy_price,102.5);
+}
+{
+ const f=fixture();f.place();f.place();f.tick(100,{ask:101,bid:99,askQty:20,bidQty:20});assert.equal(f.e.state.orders.reduce((s,o)=>s+o.filled,0),20,'shared liquidity');
+}
+{
+ const f=fixture();f.place({stoploss:2200});f.tick(200);const p=f.e.state.positions[0];f.tick(80);assert.equal(p.trade_status,'closing');assert.equal(f.e.state.orders.filter(o=>o.transactiontype==='SELL').length,1);f.tick(75);assert.equal(p.trade_status,'closed');assert.equal(p.profit_loss,-2500);
+}
+{
+ const f=fixture();f.place({target:70});f.tick(100);const p=f.e.state.positions[0];f.e.risk(p.orderid,{first_peak_autoclose:false});f.tick(140);f.tick(127);assert.equal(p.trade_status,'closing');f.tick(126);assert.equal(p.trade_status,'closed');
+}
+{
+ const f=fixture();f.place({take_profit:400});f.tick(100);const p=f.e.state.positions[0];f.tick(130);f.tick(120);assert.equal(p.trade_status,'closing');
+}
+{
+ const f=fixture();f.place();f.tick(100);const p=f.e.state.positions[0];f.e.configure({enabled:false});f.tick(50);assert.equal(p.trade_status,'closing');f.tick(49);assert.equal(p.trade_status,'closed');assert.throws(()=>f.place(),/disabled/);
+}
+{
+ const f=fixture({brokerage:20,brokerageBps:10000,exchangeBps:2,gstPercent:18,stampBuyBps:0.3,sttSellBps:10});f.place({lots:2});f.tick(100);f.tick(100);const p=f.e.state.positions[0];f.e.close(p.orderid);f.tick(100);f.tick(100);assert.equal(p.trade_status,'closed');assert.equal(f.e.state.orders[0].fills.reduce((s,f)=>s+f.chargeBreakdown.brokerage,0),20);assert.ok(Math.abs(f.e.snapshot().account.pnl+f.e.snapshot().account.charges)<0.02);
+}
+{
+ const f=fixture();f.place({ordertype:'LIMIT',price:99});const e=new PaperEngine({storage:f.storage,now:f.now});assert.equal(e.connected,false);e.setConnected(true);e.onTick({...c,price:98,at:f.now(),sequence:100});assert.equal(e.state.positions.length,1);e.close(e.state.positions[0].orderid);assert.throws(()=>e.reset(200000,'RESET PAPER TRADING'),/Close/);e.onTick({...c,price:98,at:f.now()+1,sequence:101});assert.throws(()=>e.reset(200000,'yes'),/Type/);e.reset(200000,'RESET PAPER TRADING');assert.equal(e.state.cash,200000);assert.throws(()=>e.configure({capital:1}),/reset/);
+}
+{
+ const f=fixture();f.storage.write=()=>{throw new Error('disk failure')};assert.throws(()=>f.place(),/disk/);assert.equal(f.e.state.orders.length,0);assert.throws(()=>f.place(),/halted/);
+}
+{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'paper-tests-')),file=path.join(dir,'state.json');const a=new PaperStorage(file);assert.throws(()=>new PaperStorage(file),/owned/);a.write({test:true});assert.deepEqual(a.read(),{test:true});a.close();const b=new PaperStorage(file);b.close();fs.rmSync(dir,{recursive:true});
+}
+{
+ let calls=0;const live=executionInterface('LIVE',{place(){calls++;throw new Error('live failure')}}),paper=executionInterface('PAPER',{place(){throw new Error('paper failure')}});assert.throws(()=>paper.place({execution_mode:'PAPER'}));assert.equal(calls,0);assert.throws(()=>live.place({execution_mode:'PAPER'}));assert.throws(()=>live.place({execution_mode:'LIVE',orderid:'PAPER-O-123'}));assert.equal(calls,0);let code;liveRequestGuard({body:{execution_mode:'PAPER'}},{status(n){code=n;return this},json(){}},()=>assert.fail());assert.equal(code,400);
+}
+{
+ const f=fixture();f.place();f.tick(100,{bid:99,ask:101,bidQty:0,askQty:0});assert.equal(f.e.state.positions.length,0,'zero displayed depth never creates a fill');
+ const duplicate = {...c,price:100,at:f.now(),sequence:999,askQty:20,bidQty:20};f.e.onTick(duplicate);const fills=f.e.state.orders[0].filled;f.e.onTick(duplicate);assert.equal(f.e.state.orders[0].filled,fills,'duplicate packet does not repeat liquidity');
+}
+console.log('PASS: independent paper orders, triggers, latency, depth, partial fills, capital, fees, stops, trailing, disable, restart, reset, storage failure and mode isolation');

@@ -1,6 +1,16 @@
 const express = require("express");
 const router = express.Router();
-const { placeOrder, modifyOrder, cancelOrder, sellMarket, getAllOrders } = require("../controllers/orderController");
+router.use(require("../modules/execution/interface").liveRequestGuard);
+const controller = require("../controllers/orderController");
+const { executionInterface } = require("../modules/execution/interface");
+const live = executionInterface('LIVE', {
+  place: ({request,response}) => controller.placeOrder(request,response),
+  modify: ({request,response}) => controller.modifyOrder(request,response),
+  cancel: ({request,response}) => controller.cancelOrder(request,response),
+});
+const call = action => (req,res) => live[action]({ ...req.body, execution_mode: req.body?.execution_mode ?? 'LIVE', request:req, response:res });
+const placeOrder = call('place'), modifyOrder = call('modify'), cancelOrder = call('cancel');
+const { sellMarket, getAllOrders } = controller;
 
 router.post("/place", (req,res) => {
   // Untagged manual orders use the original path without loading the optional plugin.

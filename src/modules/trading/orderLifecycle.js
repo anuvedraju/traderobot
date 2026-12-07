@@ -144,7 +144,7 @@ function createOrderLifecycle({ getTrades, getActiveTrades, addTrade, updateTrad
       fillValue - oldValue - delta * Number(trade.buy_price)).toFixed(2));
     const sold = priorSold + delta;
     const remaining = openQuantity - delta;
-    const child = { ...previous, ...order, status, transactiontype: "SELL",
+    const child = { ...previous, ...order, status, execution_mode: "LIVE", transactiontype: "SELL",
       accounted_filled_quantity: filled, accounted_fill_value: fillValue };
     const children = previous ? orders.map(current => String(current.orderid) === String(order.orderid) ? child : current)
       : [...orders.filter(current => current.transactiontype === "SELL"), child];
@@ -168,7 +168,7 @@ function createOrderLifecycle({ getTrades, getActiveTrades, addTrade, updateTrad
   // Broker order lifecycle: import entries, apply fills, and synchronize exit orders.
   function handleOrderUpdate(order) {
     try {
-      if (!order) return;
+      if (!order || order.execution_mode === "PAPER" || String(order.orderid || "").startsWith("PAPER-")) return;
 
       const symboltoken = normalizeSymbolToken(order.symboltoken);
       const status = normalizeStatus(order.orderstatus || order.status);
@@ -281,7 +281,7 @@ function createOrderLifecycle({ getTrades, getActiveTrades, addTrade, updateTrad
           const orders = currentOrders(exitTrade);
           const existing = orders.find(current => String(current.orderid) === String(order.orderid));
           const sell = {
-            ...existing, ...order,
+            ...existing, ...order, execution_mode: "LIVE",
             orderid: order.orderid, transactiontype: "SELL", status,
             ordertag: order.ordertag || existing?.ordertag || "",
             order_source: order.ordertag === "Traderobot" || existing?.order_source === "Traderobot"

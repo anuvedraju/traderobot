@@ -35,6 +35,9 @@ function reconcileOrders() {
         });
       }
     }
+    if (getTrades().some(trade => trade.trade_status === "closing" && trade.exit_order_id)) {
+      await require("../functions").recoverCloseOrders(orders);
+    }
   })().finally(() => { inFlight = null; });
   return inFlight;
 }
@@ -45,7 +48,13 @@ function startOrderReconciliation() {
     console.error("❌ Order reconciliation failed:", error.message));
   feedEmitter.on("orderFeedConnected", refresh);
   refresh();
-  timer = setInterval(refresh, 10000);
+  let lastRefresh = Date.now();
+  timer = setInterval(() => {
+    const closing = getTrades().some(trade => trade.trade_status === "closing");
+    if (!closing && Date.now() - lastRefresh < 10000) return;
+    lastRefresh = Date.now();
+    refresh();
+  }, 2000);
   timer.unref();
 }
 

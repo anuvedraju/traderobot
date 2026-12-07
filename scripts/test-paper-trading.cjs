@@ -8,7 +8,7 @@ function fixture(patch={}) {
  let time=100000, sequence=0, disk;
  const storage={read:()=>disk,write:s=>{disk=structuredClone(s)}};
  const e=new PaperEngine({storage,now:()=>time});
- e.configure({enabled:true,latencyMs:0,slippageBps:0,spreadBps:0,brokerage:0,exchangeBps:0,bfoExchangeBps:0,ipftBps:0,sebiBps:0,gstPercent:0,sttSellBps:0,stampBuyBps:0,...patch});e.setConnected(true);
+ e.configure({enabled:true,flatChargePerOrder:0,latencyMs:0,slippageBps:0,spreadBps:0,brokerage:0,exchangeBps:0,bfoExchangeBps:0,ipftBps:0,sebiBps:0,gstPercent:0,sttSellBps:0,stampBuyBps:0,...patch});e.setConnected(true);
  const tick=(price,extra={})=>e.onTick({...c,price,at:time,sequence:++sequence,...extra});tick(100);
  const place=(input={})=>e.execution.place({execution_mode:'PAPER',clientOrderId:`test-intent-${++sequence}`,contract:c,ordertype:'MARKET',lots:1,stoploss:800,...input});
  return {e,storage,tick,place,advance:ms=>{time+=ms},now:()=>time};
@@ -53,7 +53,7 @@ for(const type of ['MARKET','LIMIT','STOPLOSS_LIMIT','STOPLOSS_MARKET']) {
  const f=fixture();f.place();f.tick(100);const p=f.e.state.positions[0];f.e.configure({enabled:false});f.tick(50);assert.equal(p.trade_status,'closing');f.tick(49);assert.equal(p.trade_status,'closed');assert.throws(()=>f.place(),/disabled/);
 }
 {
- const f=fixture({brokerage:20,brokerageBps:10000,exchangeBps:2,gstPercent:18,stampBuyBps:0.3,sttSellBps:10});f.place({lots:2});f.tick(100);f.tick(100);const p=f.e.state.positions[0];f.e.close(p.orderid);f.tick(100);f.tick(100);assert.equal(p.trade_status,'closed');assert.equal(f.e.state.orders[0].fills.reduce((s,f)=>s+f.chargeBreakdown.brokerage,0),20);assert.ok(Math.abs(f.e.snapshot().account.pnl+f.e.snapshot().account.charges)<0.02);
+ const f=fixture({flatChargePerOrder:38});f.place({lots:2});f.tick(100);f.tick(100);const p=f.e.state.positions[0];f.e.close(p.orderid);f.tick(100);f.tick(100);assert.equal(p.trade_status,'closed');assert.equal(f.e.state.orders[0].fills.reduce((s,f)=>s+f.chargeBreakdown.flat,0),38);assert.ok(Math.abs(f.e.snapshot().account.pnl+f.e.snapshot().account.charges)<0.02);
 }
 {
  const f=fixture();f.place({ordertype:'LIMIT',price:99});const e=new PaperEngine({storage:f.storage,now:f.now});assert.equal(e.connected,false);e.setConnected(true);e.onTick({...c,price:98,at:f.now(),sequence:100});assert.equal(e.state.positions.length,1);e.close(e.state.positions[0].orderid);assert.throws(()=>e.reset(200000,'RESET PAPER TRADING'),/Close/);e.onTick({...c,price:98,at:f.now()+1,sequence:101});assert.throws(()=>e.reset(200000,'yes'),/Type/);e.reset(200000,'RESET PAPER TRADING');assert.equal(e.state.cash,200000);assert.throws(()=>e.configure({capital:1}),/reset/);
@@ -70,5 +70,42 @@ for(const type of ['MARKET','LIMIT','STOPLOSS_LIMIT','STOPLOSS_MARKET']) {
 {
  const f=fixture();f.place();f.tick(100,{bid:99,ask:101,bidQty:0,askQty:0});assert.equal(f.e.state.positions.length,0,'zero displayed depth never creates a fill');
  const duplicate = {...c,price:100,at:f.now(),sequence:999,askQty:20,bidQty:20};f.e.onTick(duplicate);const fills=f.e.state.orders[0].filled;f.e.onTick(duplicate);assert.equal(f.e.state.orders[0].filled,fills,'duplicate packet does not repeat liquidity');
+}
+{
+ const f=fixture({flatChargePerOrder:38});
+ const cancelled=f.place({ordertype:'LIMIT',price:50});f.e.cancel(cancelled.orderid);
+ assert.equal(f.e.snapshot().account.charges,0);
+ f.place({lots:2});f.tick(100);f.tick(100);
+ assert.deepEqual(f.e.state.orders.at(-1).fills.map(row=>row.charges),[38,0]);
+ const p=f.e.state.positions.at(-1);f.e.close(p.orderid);f.tick(100);f.tick(100);
+ assert.deepEqual(f.e.state.orders.at(-1).fills.map(row=>row.charges),[38,0]);
+ assert.equal(p.charges,76);assert.equal(f.e.snapshot().account.charges,76);
+ const persisted=new PaperEngine({storage:f.storage,now:f.now});assert.equal(persisted.state.settings.flatChargePerOrder,38);
+}
+{
+ const f=fixture();f.place();f.tick(100);const p=f.e.state.positions[0];
+ assert.equal(p.target,null,'new paper entries do not enable trailing by default');
+ f.tick(105);f.tick(102);
+ assert.equal(p.trade_status,'running','profit pullback alone does not activate an unselected 50% rule');
+ f.e.risk(p.orderid,{target:50});f.tick(102);
+ assert.equal(p.trade_status,'closing','explicit 50% uses the shared live trailing strategy');
+}
+{
+ const f=fixture();f.place();f.tick(100);const p=f.e.state.positions[0];
+ p.target=50; // Snapshot from before paper trailing matched live defaults.
+ const pending=f.place({ordertype:'LIMIT',price:90});f.e.state.orders.find(o=>o.orderid===pending.orderid).target=50;
+ const explicit=f.place({ordertype:'LIMIT',price:90,target:50});
+ delete f.e.state.trailingDefaultsVersion;f.storage.write(f.e.state);
+ const migrated=new PaperEngine({storage:f.storage,now:f.now});
+ assert.equal(migrated.state.positions[0].target,null);
+ assert.equal(migrated.state.orders.find(o=>o.orderid===pending.orderid).target,null);
+ assert.equal(migrated.state.orders.find(o=>o.orderid===explicit.orderid).target,50,'explicit entry targets survive migration');
+ assert.equal(new PaperEngine({storage:f.storage,now:f.now}).state.revision,migrated.state.revision,'migration is persisted once');
+}
+{
+ const f=fixture();f.place();f.tick(100);const p=f.e.state.positions[0];
+ f.e.risk(p.orderid,{target:50});delete f.e.state.trailingDefaultsVersion;f.storage.write(f.e.state);
+ const migrated=new PaperEngine({storage:f.storage,now:f.now});
+ assert.equal(migrated.state.positions[0].target,50,'manual selections survive migration');
 }
 console.log('PASS: independent paper orders, triggers, latency, depth, partial fills, capital, fees, stops, trailing, disable, restart, reset, storage failure and mode isolation');

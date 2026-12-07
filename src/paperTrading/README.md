@@ -30,6 +30,9 @@ cannot change identities, contracts, side, quantity or execution mode of an
 existing order. Pending entry limit/trigger prices can be modified; changing lots
 requires cancellation and a new intent. Position risk controls allow manual SL,
 profit pullback floor, 50%/70% trailing and first-peak auto-close selection.
+Percentage trailing starts disabled, matching live entries; only an explicit
+target selection enables it. Startup clears the old implicit 50% target on open
+positions and pending orders, preserving explicit targets and historical rows.
 
 ## Matching and account model
 
@@ -45,19 +48,14 @@ as estimates. Duplicate/out-of-order sequence updates cannot refill an order.
 
 This is full-premium simulation, without short selling or leveraged margin.
 Available cash deducts premium and estimated charges; pending BUY orders reserve
-capital. Actual fill prices are checked against capital again. Brokerage is
-charged once per virtual order across partial fills. A positive brokerageBps
-selects turnover-based brokerage capped at the configured brokerage amount; zero
-uses flat brokerage. Charge components include exchange
-fees, SEBI fees, GST, sell-side STT and buy-side stamp duty. Rates are configurable
-simulation assumptions, not an authoritative current tax calculator. Default sell
-STT is 15 basis points (0.15%), reflecting the rate effective April 2026; see
-[NSE STT rates](https://www.nseindia.in/static/products-services/equity-derivatives-securities-transaction-tax).
-Exchange charges are venue-specific configurable estimates. Initial defaults
-follow the [Angel One pricing schedule](https://www.angelone.in/exchange-transaction-charges)
-checked on 4 December 2026. Promotions and per-contract exceptions are not modeled. Charges are
-accounted separately; the reused live strategy evaluates gross position P&L, as
-it does for live positions. Account P&L includes simulated charges.
+capital. Actual fill prices are checked against capital again. Charges use one
+setting, `flatChargePerOrder`, defaulting to ₹38 for each executed BUY or SELL
+order. The first nonzero fill incurs the fee; later partial fills incur no further
+fee. Unfilled cancellations and rejections incur no charge. New orders snapshot
+the configured amount. Historical fill charges are preserved on restart, and old
+fee-component settings remain readable for snapshot compatibility but no longer
+contribute fees. Account P&L includes charges; position strategy uses gross P&L.
+
 
 Entry conditions reuse `decideEntry` and exact Telegram proposals. Position exits
 reuse `createPositionStrategy` through paper-only dependency injection, including
@@ -77,8 +75,12 @@ are independent of live automation settings. Paper entries are disabled by defau
 
 Configure Telegram receiving/sources using the existing Telegram settings. Live
 and paper share this receiver and its source universe. Paper automation does not
-independently log into Telegram. Manual paper execution is available on each paper
-signal card. Source edits/deletions cancel unfilled virtual entries. No quote or
+independently log into Telegram. Manual paper execution uses the shared live proposal card: lots, stop-loss,
+LTP, contract/trigger details, Place BUY order and Buy at market. The paper-only
+execute endpoint accepts `mode` (`SIGNAL` or `MARKET`), `lots`, `stoploss`, and
+`proposalId`; instrument identity and trigger prices are built on the server.
+Prepare, reject and delete routes are mode-tagged; deleting a proposal retains a
+tombstone so receiver replay cannot resurrect it. Active orders cannot be deleted. Source edits/deletions cancel unfilled virtual entries. No quote or
 resolver error can invoke live execution. Disable/settings changes racing an
 asynchronous contract lookup are rechecked before committing a paper order.
 

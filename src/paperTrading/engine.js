@@ -7,6 +7,8 @@ const active = o => ['pending', 'partial'].includes(o.status);
 const defaults = {
   enabled: false, autoTradingEnabled: false, capital: 100000, defaultLots: 1, stopLoss: 800,
   latencyMs: 250, slippageBps: 5, spreadBps: 10, maxAgeMs: 2000, fallbackLotsPerTick: 1,
+  flatChargePerOrder: 38,
+  niftyMaxLateEntryPoints: 2, bankniftyMaxLateEntryPoints: 2, sensexMaxLateEntryPoints: 2, autoMaxSignalAgeSeconds: 60,
   brokerage: 20, brokerageBps: 0, exchangeBps: 3.55299, bfoExchangeBps: 3.25, ipftBps: 0.00001, sebiBps: 0.01, gstPercent: 18, sttSellBps: 15, stampBuyBps: 0.3,
   maxLateEntryPoints: 2, maxSignalAgeSeconds: 60, cancelPreviousAutoOrders: false,
   autoPriceProtection: false, niftyExpiry: '', bankniftyExpiry: '', sensexExpiry: '',
@@ -20,21 +22,41 @@ function settings(input, previous = defaults) {
     else if (!Number.isFinite(value) || value < 0 || value > 1e9) throw new Error(`Invalid ${key}`);
     next[key] = value;
   }
-  for (const key of ['defaultLots','fallbackLotsPerTick','maxAgeMs','maxSignalAgeSeconds']) if (!Number.isSafeInteger(next[key]) || next[key] < 1) throw new Error(`Invalid ${key}`);
+  for (const key of ['defaultLots','fallbackLotsPerTick','maxAgeMs','maxSignalAgeSeconds','autoMaxSignalAgeSeconds']) if (!Number.isSafeInteger(next[key]) || next[key] < 1) throw new Error(`Invalid ${key}`);
   if (next.capital <= 0 || next.maxAgeMs > 10000 || next.latencyMs > 60000 || next.slippageBps > 1000 || next.spreadBps > 1000 || next.gstPercent > 100) throw new Error('Paper settings out of range');
   return next;
 }
 class PaperEngine {
   constructor({ storage, now = Date.now, onChange = () => {} }) {
     Object.assign(this, { storage, now, onChange }); this.quotes = new Map(); this.connected = false; this.fault = null;
-    this.state = storage.read() || { version: 1, execution_mode: 'PAPER', revision: 0, settings: { ...defaults }, cash: defaults.capital, orders: [], positions: [], keys: {}, signals: {}, logs: [], cooldownUntil: 0 };
+    this.state = storage.read() || { version: 1, trailingDefaultsVersion: 1, execution_mode: 'PAPER', revision: 0, settings: { ...defaults }, cash: defaults.capital, orders: [], positions: [], keys: {}, signals: {}, logs: [], cooldownUntil: 0 };
     this.validate();
+    this.migrateTrailingDefaults();
     this.execution = executionInterface('PAPER', { place: input => this.place(input), modify: input => this.modify(input.orderid, input), cancel: input => this.cancel(input.orderid) });
     this.strategy = createPositionStrategy({
       updateTrade: (id, patch) => { const p = this.position(id); if (patch.execution_mode || patch.orderid) throw new Error('Immutable paper identity'); Object.assign(p, patch); },
       closeTrade: id => this.closeInternal(id), startSearchCooldown: () => { this.state.cooldownUntil = this.now() + 300000; },
       logger: { log: message => this.log('STRATEGY', { message }) },
     });
+  }
+  migrateTrailingDefaults() {
+    if (this.state.trailingDefaultsVersion === 1) return;
+    // Old paper orders silently enabled 50% trailing. Retain explicit entry
+    // targets and subsequent operator selections; never rewrite closed history.
+    const explicitEntries = new Set(Object.values(this.state.keys).filter(key => {
+      try { return JSON.parse(key.fingerprint)[7] != null; } catch { return false; }
+    }).map(key=>key.orderid));
+    const manualPositions = new Set(this.state.logs.filter(log=>log.event==='RISK_CHANGED' && Object.hasOwn(log.patch || {},'target')).map(log=>log.positionId));
+    for (const order of this.state.orders) {
+      if (active(order) && order.target===50 && !explicitEntries.has(order.orderid)) order.target=null;
+    }
+    for (const position of this.state.positions) {
+      if (position.trade_status!=='closed' && position.target===50 && !explicitEntries.has(position.entryOrderId) && !manualPositions.has(position.orderid)) position.target=null;
+    }
+    this.state.trailingDefaultsVersion=1;
+    this.state.revision++;
+    this.log('TRAILING_DEFAULT_MIGRATED',{reason:'Percentage trailing requires an explicit selection, matching live trading'});
+    this.storage.write(this.state);
   }
   validate() {
     const s = this.state;
@@ -84,20 +106,15 @@ class PaperEngine {
   }
   setConnected(connected) { this.connected = Boolean(connected); if (!connected) this.quotes.clear(); }
   charges(side, value, venue = "NFO") {
-    const s = this.state.settings;
-    const brokerage = value > 0 ? (s.brokerageBps > 0 ? Math.min(s.brokerage, value * s.brokerageBps / 10000) : s.brokerage) : 0;
-    const exchange = value * (venue === "BFO" ? s.bfoExchangeBps : s.exchangeBps) / 10000, sebi = value * s.sebiBps / 10000;
-    const ipft = venue === "NFO" ? value * s.ipftBps / 10000 : 0;
-    const gst = (brokerage + exchange + sebi + ipft) * s.gstPercent / 100;
-    const stt = side === 'SELL' ? value * s.sttSellBps / 10000 : 0;
-    const stamp = side === 'BUY' ? value * s.stampBuyBps / 10000 : 0;
-    return { brokerage, exchange, sebi, ipft, gst, stt, stamp, total: brokerage + exchange + sebi + ipft + gst + stt + stamp };
+    const flat = value > 0 ? this.state.settings.flatChargePerOrder : 0;
+    return { flat, total: flat };
   }
+
   reserve(o, q = this.quote(o)) {
     const s = this.state.settings;
     const base = ['LIMIT','STOPLOSS_LIMIT'].includes(o.ordertype) ? o.price : q.ask * (1 + s.slippageBps / 10000);
     const value = (o.quantity - o.filled) * base;
-    return value + this.charges('BUY', value, o.exchange).total;
+    return value + (o.filled > 0 ? 0 : (o.chargePerOrder ?? this.state.settings.flatChargePerOrder));
   }
   reserved(exclude) { return this.state.orders.filter(o => active(o) && o.transactiontype === 'BUY' && o.orderid !== exclude).reduce((sum,o) => sum + o.reserved, 0); }
   place(input) {
@@ -127,8 +144,8 @@ class PaperEngine {
       const stop = input.stoploss ?? this.state.settings.stopLoss;
       if (!Number.isFinite(stop) || stop < 0 || (input.take_profit != null && !Number.isFinite(input.take_profit)) || (input.target != null && (!Number.isFinite(input.target) || input.target <= 0 || input.target > 100))) throw new Error('Invalid risk settings');
       const q = this.quote(c);
-      const order = { ...c, execution_mode: 'PAPER', orderid: `PAPER-O-${crypto.randomUUID()}`, transactiontype: 'BUY', ordertype: type, lots, quantity: lots * c.lotSize, price, triggerprice,
-        stop_loss: stop, take_profit: input.take_profit ?? null, target: input.target ?? 50, first_peak_autoclose: true,
+      const order = { ...c, execution_mode: 'PAPER', orderid: `PAPER-O-${crypto.randomUUID()}`, transactiontype: 'BUY', chargePerOrder:this.state.settings.flatChargePerOrder, ordertype: type, lots, quantity: lots * c.lotSize, price, triggerprice,
+        stop_loss: stop, take_profit: input.take_profit ?? null, target: input.target ?? null, first_peak_autoclose: true,
         filled: 0, status: 'pending', triggered: false, createdAt: this.now(), eligibleAt: this.now() + this.state.settings.latencyMs, source: input.source || 'MANUAL', signalId: input.signalId || null, fills: [], reserved: 0 };
       order.reserved = this.reserve(order, q);
       if (order.reserved > this.state.cash - this.reserved()) throw new Error('Insufficient paper capital');
@@ -159,7 +176,7 @@ class PaperEngine {
     // Freeze/cancel any remainder so a partial entry cannot add new exposure.
     const entry = this.state.orders.find(o => o.orderid === p.entryOrderId);
     if (entry && active(entry)) { entry.status = 'cancelled'; entry.reserved = 0; }
-    const o = { execution_mode: 'PAPER', orderid: `PAPER-O-${crypto.randomUUID()}`, positionId: id, ...Object.fromEntries(['symboltoken','tradingsymbol','exchange','lotSize','tickSize'].map(k => [k,p[k]])), transactiontype: 'SELL', ordertype: 'MARKET', quantity: p.quantity, filled: 0, status: 'pending', createdAt: this.now(), eligibleAt: this.now() + this.state.settings.latencyMs, fills: [], reserved: 0 };
+    const o = { execution_mode: 'PAPER', orderid: `PAPER-O-${crypto.randomUUID()}`, positionId: id, ...Object.fromEntries(['symboltoken','tradingsymbol','exchange','lotSize','tickSize'].map(k => [k,p[k]])), transactiontype: 'SELL', chargePerOrder:this.state.settings.flatChargePerOrder, ordertype: 'MARKET', quantity: p.quantity, filled: 0, status: 'pending', createdAt: this.now(), eligibleAt: this.now() + this.state.settings.latencyMs, fills: [], reserved: 0 };
     this.state.orders.push(o); p.trade_status = 'closing';
     this.log('EXIT_REQUESTED', { orderid: o.orderid, positionId: id }); return o;
   }
@@ -201,15 +218,13 @@ class PaperEngine {
         // Derivatives fills remain whole lots, even with shallow displayed depth.
         qty = Math.floor(qty / o.lotSize) * o.lotSize; if (qty <= 0) continue;
         if (side === 'BUY') {
-          while (qty > 0 && price * qty + this.charges(side, price * qty, o.exchange).total > this.state.cash - this.reserved(o.orderid)) qty -= o.lotSize;
+          while (qty > 0 && price * qty + (o.filled > 0 ? 0 : (o.chargePerOrder ?? this.state.settings.flatChargePerOrder)) > this.state.cash - this.reserved(o.orderid)) qty -= o.lotSize;
           if (!qty) { o.status = 'rejected'; o.reserved = 0; o.error = 'Insufficient capital at fill price'; this.log('FILL_REJECTED', { orderid: o.orderid }); continue; }
         }
         if (available[side] != null) available[side] -= qty;
-        // Brokerage cap is per order, not per partial fill.
-        const priorValue = o.fills.reduce((sum,f) => sum + f.quantity * f.price,0);
-        const beforeCharges = this.charges(side, priorValue, o.exchange), afterCharges = this.charges(side, priorValue + qty * price, o.exchange);
-        const fee = afterCharges.total - beforeCharges.total;
-        o.fills.push({ at: this.now(), price, quantity: qty, charges: fee, estimated: !(q.bid > 0 && q.ask > 0), chargeBreakdown: Object.fromEntries(Object.keys(afterCharges).map(k => [k,afterCharges[k]-beforeCharges[k]])) });
+        // Charge once on the first fill, including orders filled over multiple ticks.
+        const fee = o.filled === 0 ? (o.chargePerOrder ?? this.state.settings.flatChargePerOrder) : 0;
+        o.fills.push({ at: this.now(), price, quantity: qty, charges: fee, estimated: !(q.bid > 0 && q.ask > 0), chargeBreakdown: { flat: fee, total: fee } });
         o.filled += qty; o.status = o.filled === o.quantity ? 'complete' : 'partial';
         if (side === 'BUY') {
           this.state.cash -= price * qty + fee;

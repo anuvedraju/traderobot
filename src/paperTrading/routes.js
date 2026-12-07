@@ -23,7 +23,7 @@ function routes() {
     const { expiryDate, today } = require('../plugins/telegramSignals/instrumentResolver');
     const words = String(req.query.q || '').toUpperCase().trim().split(/\s+/).filter(Boolean);
     if (!words.length) return [];
-    return (await loadScripMaster()).filter(c => ['NFO','BFO'].includes(c.exch_seg) && c.instrumenttype === 'OPTIDX' && expiryDate(c.expiry) >= today() && words.every(w => `${c.symbol} ${c.name} ${c.expiry}`.includes(w))).slice(0,30).map(c => ({ exchange:c.exch_seg,symboltoken:String(c.token),tradingsymbol:c.symbol,lotSize:Number(c.lotsize) }));
+    return (await loadScripMaster()).filter(c => ['NFO','BFO'].includes(c.exch_seg) && c.instrumenttype === 'OPTIDX' && expiryDate(c.expiry) >= today() && words.every(w => `${c.symbol} ${c.name} ${c.expiry}`.includes(w))).slice(0,30).map(c => ({ exchange:c.exch_seg,symboltoken:String(c.token),tradingsymbol:c.symbol,lotSize:Number(c.lotsize),name:c.tradingsymbol || `${c.name} ${Number(c.strike)/100} ${c.symbol.slice(-2)}`,underlying:c.name,strike:Number(c.strike)/100,optionType:c.symbol.match(/(CE|PE)$/)?.[1] || '',expiry:expiryDate(c.expiry) }));
   }));
   router.post('/watch', route(async (req,r) => { const c=await r.contract(req.body.exchange,req.body.symboltoken); r.watch(c); return c; }));
   router.post('/orders', route((req,r) => r.place(req.body)));
@@ -33,7 +33,10 @@ function routes() {
   router.post('/positions/:id/risk', route((req,r) => r.engine.risk(req.params.id,req.body.patch || {})));
   router.post('/settings', route((req,r) => r.engine.configure(req.body.settings || {})));
   router.post('/reset', route((req,r) => r.engine.reset(req.body.capital,req.body.confirmation)));
-  router.post('/signals/:id/execute', route((req,r) => r.executeSignal(req.params.id)));
+  router.post('/signals/:id/execute', route((req,r) => r.executeSignal(req.params.id,false,req.body)));
+  router.post('/signals/:id/prepare', route((req,r)=>r.prepareSignal(req.params.id,true)));
+  router.post('/signals/:id/reject', route((req,r)=>r.signalAction(req.params.id,'reject')));
+  router.post('/signals/:id/delete', route((req,r)=>r.signalAction(req.params.id,'delete')));
   return router;
 }
 module.exports = { routes };

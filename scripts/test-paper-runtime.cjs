@@ -25,6 +25,20 @@ const tick=(price=100,sequence=1)=>feed.feedEmitter.emit('tick',{subscription_mo
  // Recovered virtual order and signal IDs must not touch any live API.
  const restored = new PaperRuntime({feed,storage:{read:()=>structuredClone(disk),write(){}},resolver:{resolve:async()=>c},loadMaster:async()=>[]});
  try {assert.equal(restored.engine.state.signals['signal-one'].orderid,e.state.signals['signal-one'].orderid);await restored.executeSignal('signal-one');assert.equal(restored.engine.state.orders.length,1)}finally{restored.close()}
+ runtime.observe(signal('manual-market'));
+ await runtime.prepareSignal('manual-market');
+ const proposal=e.state.signals['manual-market'].orderProposal;
+ assert.equal(proposal.version,2);
+ await assert.rejects(runtime.executeSignal('manual-market',false,{proposalId:'stale',mode:'MARKET'}),/changed/);
+ const manual=await runtime.executeSignal('manual-market',false,{proposalId:proposal.id,mode:'MARKET',lots:2,stoploss:450});
+ assert.equal(manual.ordertype,'MARKET');assert.equal(manual.price,0);assert.equal(manual.triggerprice,0);assert.equal(manual.lots,2);assert.equal(manual.stop_loss,450);
+ assert.equal((await runtime.executeSignal('manual-market',false,{mode:'MARKET'})).orderid,manual.orderid);
+ runtime.observe(signal('manual-proposal'));await runtime.prepareSignal('manual-proposal');
+ const ordinary=await runtime.executeSignal('manual-proposal',false,{mode:'SIGNAL'});
+ assert.equal(ordinary.ordertype,'STOPLOSS_LIMIT');assert.equal(ordinary.triggerprice,100);
+ runtime.observe(signal('reject'));runtime.signalAction('reject','reject');
+ await assert.rejects(runtime.executeSignal('reject'),/unavailable/);
+ runtime.observe(signal('delete'));runtime.signalAction('delete','delete');runtime.observe(signal('delete'));assert.equal(e.state.signals.delete.deleted,true);
  const packet=Buffer.alloc(379);packet[0]=3;packet[1]=4;packet.write('123',2);packet.writeBigInt64LE(BigInt(now),35);packet.writeBigInt64LE(10000n,43);packet.writeUInt16LE(1,147);packet.writeBigInt64LE(20n,149);packet.writeBigInt64LE(9900n,157);packet.writeUInt16LE(0,167);packet.writeBigInt64LE(40n,169);packet.writeBigInt64LE(10100n,177);
  const parsed=parseMarketTick(packet);assert.equal(parsed.best_bid_price,'9900');assert.equal(parsed.best_ask_price,'10100');assert.equal(parsed.best_ask_quantity,'40');
  console.log('PASS: paper Telegram deduplication, independent automation, settings races, offline rejection, invalidation, restart and binary depth');

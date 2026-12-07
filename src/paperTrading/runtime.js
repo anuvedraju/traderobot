@@ -1,7 +1,7 @@
 const path = require('node:path');
 const { PaperStorage } = require('./storage');
 const { PaperEngine, active } = require('./engine');
-const { buildOrderProposal } = require('../plugins/telegramSignals/orderProposal');
+const { buildOrderProposal, sameContract } = require('../plugins/telegramSignals/orderProposal');
 const { decideEntry } = require('../modules/automation/entryDecision');
 let singleton;
 class PaperRuntime {
@@ -83,26 +83,56 @@ class PaperRuntime {
       this.engine.log('SIGNAL_INVALIDATED', { signalId: id });
     });
   }
-  async executeSignal(id, automated = false) {
+  async prepareSignal(id, refresh = false) {
+    const signal=this.engine.state.signals[id];
+    if (!signal || signal.invalidated || signal.orderid || ['REJECTED','EXPIRED'].includes(signal.status)) return signal;
+    const age=Date.now()-Date.parse(signal.receivedAt);
+    if (!Number.isFinite(age) || age > Math.max(this.engine.state.settings.maxSignalAgeSeconds,this.engine.state.settings.autoMaxSignalAgeSeconds)*1000) {
+      this.engine.transaction(()=>{signal.status='EXPIRED';});return signal;
+    }
+    if (signal.orderProposal && !refresh) { this.watch(signal.resolvedInstrument); return signal; }
+    const settings=this.engine.state.settings;
+    const expiry=settings[{NIFTY:'niftyExpiry',BANKNIFTY:'bankniftyExpiry',SENSEX:'sensexExpiry'}[signal.parsedSignal.underlying]] || signal.expirySnapshot;
+    const contract=await this.resolver.resolve(signal.parsedSignal,expiry);
+    const current=this.engine.state.signals[id];
+    if (!current || current.invalidated || current.orderid) throw new Error('Paper signal unavailable');
+    const proposal=buildOrderProposal(current,contract,settings.defaultLots,settings.stopLoss);
+    this.watch(contract);
+    this.engine.transaction(()=>{current.orderProposal=proposal;current.resolvedInstrument=contract;current.expirySnapshot=contract.expiry;current.status='PENDING_APPROVAL';delete current.error;});
+    return current;
+  }
+  signalAction(id, action) {
+    const signal=this.engine.state.signals[id];
+    const order=this.engine.state.orders.find(o=>o.orderid===signal?.orderid);
+    if (!signal || (signal.orderid && (action!=='delete' || !order || active(order)))) throw new Error('Paper signal is active or unavailable');
+    if (!['reject','delete'].includes(action)) throw new Error('Unsupported paper proposal action');
+    return this.engine.transaction(()=>{signal.invalidated=true;signal.status='REJECTED';if(action==='delete')signal.deleted=true;return signal;});
+  }
+  async executeSignal(id, automated = false, input = {}) {
     if (this.busySignals.has(id)) return;
     this.busySignals.add(id);
     try {
       let signal = this.engine.state.signals[id];
-      if (!signal || signal.invalidated) throw new Error('Paper signal unavailable');
+      if (!signal || signal.invalidated || ['REJECTED','EXPIRED'].includes(signal.status)) throw new Error('Paper signal unavailable');
       if (signal.orderid) return this.engine.state.orders.find(o => o.orderid === signal.orderid);
       const initial = JSON.stringify(this.engine.state.settings), s = this.engine.state.settings;
       const fresh = () => {
         const current = this.engine.state.signals[id];
         const age = Date.now() - Date.parse(current?.receivedAt);
-        if (!current || current.invalidated || !Number.isFinite(age) || age < -1000 || age > this.engine.state.settings.maxSignalAgeSeconds * 1000 || !this.engine.state.settings.enabled || (automated && !this.engine.state.settings.autoTradingEnabled) || JSON.stringify(this.engine.state.settings) !== initial) throw new Error('Paper signal expired, disabled or settings changed');
+        if (!current || current.invalidated || !Number.isFinite(age) || age < -1000 || age > (automated ? this.engine.state.settings.autoMaxSignalAgeSeconds : this.engine.state.settings.maxSignalAgeSeconds) * 1000 || !this.engine.state.settings.enabled || (automated && !this.engine.state.settings.autoTradingEnabled) || JSON.stringify(this.engine.state.settings) !== initial) throw new Error('Paper signal expired, disabled or settings changed');
       };
       fresh();
       const expiry = s[{ NIFTY: 'niftyExpiry', BANKNIFTY: 'bankniftyExpiry', SENSEX: 'sensexExpiry' }[signal.parsedSignal.underlying]];
       const contract = await this.resolver.resolve(signal.parsedSignal, expiry || signal.expirySnapshot);
       this.watch(contract); fresh();
+      if (!automated && signal.resolvedInstrument && !sameContract(signal.resolvedInstrument,contract)) throw new Error('Paper proposal contract changed; refresh before placing');
       const q = this.engine.quote(contract);
-      const proposal = buildOrderProposal(signal, contract, s.defaultLots, s.stopLoss);
-      const decision = decideEntry(signal.parsedSignal, { price: q.price, at: new Date(q.at).toISOString() }, s, proposal);
+      if (!automated && input.proposalId && input.proposalId !== signal.orderProposal?.id) throw new Error('Paper proposal changed; refresh before placing');
+      const lots=automated ? s.defaultLots : (input.lots ?? s.defaultLots);
+      const stoploss=automated ? s.stopLoss : (input.stoploss ?? s.stopLoss);
+      if (!['SIGNAL','MARKET'].includes(input.mode || 'SIGNAL')) throw new Error('Unsupported paper BUY mode');
+      const proposal = buildOrderProposal(signal, contract, lots, stoploss, automated ? 'SIGNAL' : input.mode || 'SIGNAL');
+      const decision = automated ? decideEntry(signal.parsedSignal, { price: q.price, at: new Date(q.at).toISOString() }, s, proposal) : {order:proposal.order};
       if (decision.skip) throw new Error(decision.reason);
       if (s.cancelPreviousAutoOrders && automated) {
         const previous = this.engine.state.orders.filter(o => active(o) && o.source === 'TELEGRAM_AUTO' && o.signalId !== id);
@@ -117,14 +147,19 @@ class PaperRuntime {
     } finally { this.busySignals.delete(id); }
   }
   async processSignals() {
-    if (!this.engine.state.settings.enabled || !this.engine.state.settings.autoTradingEnabled || this.engine.fault) return;
-    for (const signal of Object.values(this.engine.state.signals).filter(s => !s.orderid && !s.invalidated && s.status !== 'EXPIRED')) {
+    if (this.engine.fault) return;
+    for (const signal of Object.values(this.engine.state.signals).filter(s=>!s.orderid&&!s.invalidated&&!['EXPIRED','REJECTED'].includes(s.status))) {
+      try { await this.prepareSignal(signal.id); }
+      catch(error) { const current=this.engine.state.signals[signal.id]; if(current && current.error!==error.message)this.engine.transaction(()=>{current.status='NEEDS_REVIEW';current.error=error.message;}); }
+    }
+    if (!this.engine.state.settings.enabled || !this.engine.state.settings.autoTradingEnabled) return;
+    for (const signal of Object.values(this.engine.state.signals).filter(s => !s.orderid && !s.invalidated && !['EXPIRED','REJECTED'].includes(s.status))) {
       try { await this.executeSignal(signal.id,true); }
       catch (error) {
         const current = this.engine.state.signals[signal.id];
         if (current && current.error !== error.message) this.engine.transaction(() => {
           current.error = error.message;
-          if (Date.now() - Date.parse(current.receivedAt) > this.engine.state.settings.maxSignalAgeSeconds * 1000) current.status = 'EXPIRED';
+          if (Date.now() - Date.parse(current.receivedAt) > this.engine.state.settings.autoMaxSignalAgeSeconds * 1000) current.status = 'EXPIRED';
           this.engine.log('SIGNAL_BLOCKED', { signalId: signal.id, reason: error.message });
         });
       }

@@ -38,7 +38,7 @@ const tick=(price=100,sequence=1)=>feed.feedEmitter.emit('tick',{subscription_mo
  assert.equal(ordinary.ordertype,'STOPLOSS_LIMIT');assert.equal(ordinary.triggerprice,100);
  runtime.observe(signal('reject'));runtime.signalAction('reject','reject');
  await assert.rejects(runtime.executeSignal('reject'),/unavailable/);
- runtime.observe(signal('delete'));runtime.signalAction('delete','delete');runtime.observe(signal('delete'));assert.equal(e.state.signals.delete.deleted,true);
+ runtime.observe(signal('delete'));runtime.signalAction('delete','delete');runtime.observe(signal('delete'));assert.equal(e.state.signals.delete.deleted,true);assert.equal(e.snapshot().signals.some(s=>s.id==='delete'),false);assert.deepEqual(runtime.signalAction('delete','delete'),{id:'delete',deleted:true});
  // The auto window cannot extend manual freshness, or erase a still-valid manual form.
  e.configure({autoMaxSignalAgeSeconds:1,maxSignalAgeSeconds:60});
  runtime.observe({...signal('auto-expired-manual-valid'),receivedAt:new Date(Date.now()-5000).toISOString()});

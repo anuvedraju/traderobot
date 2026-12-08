@@ -326,7 +326,7 @@ class PaperEngine {
     const marketValue = s.positions.filter(p => p.trade_status !== 'closed').reduce((sum,p) => sum + p.quantity * (p.last_traded_price || p.buy_price),0);
     const equity = s.cash + marketValue;
     return { execution_mode: 'PAPER', revision: s.revision, settings: s.settings, orders: s.orders, positions: s.positions,
-      quotes: [...this.quotes.values()], signals: Object.values(s.signals).filter(signal => !signal.archived).map(signal => {
+      quotes: [...this.quotes.values()], signals: Object.values(s.signals).filter(signal => !signal.archived && !signal.deleted).map(signal => {
         const order = s.orders.find(o => o.orderid === signal.orderid);
         return { ...signal, status: signal.invalidated ? 'INVALIDATED' : order ? ({complete:'FILLED',partial:'PARTIALLY_FILLED',cancelled:'CANCELLED',rejected:'REJECTED',pending:'SUBMITTED'}[order.status] || signal.status) : signal.status };
       }), logs: s.logs.slice(-200), health: { connected: this.connected, fault: this.fault },

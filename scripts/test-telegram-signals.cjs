@@ -129,3 +129,17 @@ test('refresh during live placement validation blocks the stale BUY and revision
   assert.equal(f.placed(),0);assert.equal(f.store.get(s.id).orderProposal.id,refreshed.orderProposal.id);
  }finally{f.close();}
 });
+test('live DELETE passes through authentication/mode middleware and removes the proposal',async()=>{
+ const f=fixture(),previous=process.env.FRONTEND_API_AUTH_KEY;process.env.FRONTEND_API_AUTH_KEY='delete-test-key';
+ try{
+  const signal=await f.receive(),router=require('../src/liveTrading/telegram/signalRoutes').createRoutes(f.manager);
+  const invoke=mode=>new Promise((resolve,reject)=>{
+   const req={method:'DELETE',url:`/signals/${signal.id}`,get:key=>({'x-api-key':'delete-test-key','x-execution-mode':mode})[key]};
+   const res={code:200,status(n){this.code=n;return this;},json(body){resolve({code:this.code,body});}};
+   router.handle(req,res,error=>reject(error||new Error('Delete route not found')));
+  });
+  assert.equal((await invoke('PAPER')).code,400);assert.ok(f.store.get(signal.id));
+  const deleted=await invoke('LIVE');assert.equal(deleted.code,200);assert.deepEqual(deleted.body,{id:signal.id,deleted:true});assert.equal(f.store.get(signal.id),null);
+  assert.deepEqual((await invoke('LIVE')).body,{id:signal.id,deleted:true});
+ }finally{if(previous===undefined)delete process.env.FRONTEND_API_AUTH_KEY;else process.env.FRONTEND_API_AUTH_KEY=previous;f.close();}
+});

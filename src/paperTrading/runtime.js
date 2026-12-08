@@ -112,10 +112,11 @@ class PaperRuntime {
   }
   signalAction(id, action) {
     const signal=this.engine.state.signals[id];
+    if(action==='delete'&&signal?.deleted)return {id,deleted:true};
     const order=this.engine.state.orders.find(o=>o.orderid===signal?.orderid);
     if (!signal || (signal.orderid && (action!=='delete' || !order || active(order)))) throw new Error('Paper signal is active or unavailable');
     if (!['reject','delete'].includes(action)) throw new Error('Unsupported paper proposal action');
-    return this.engine.transaction(()=>{signal.invalidated=true;signal.status='REJECTED';if(action==='delete')signal.deleted=true;return signal;});
+    return this.engine.transaction(()=>{signal.invalidated=true;signal.status='REJECTED';if(action==='delete'){signal.deleted=true;signal.archived=true;return {id,deleted:true};}return signal;});
   }
   async executeSignal(id, automated = false, input = {}) {
     if (this.busySignals.has(id)) throw new Error('Paper signal execution already in progress');

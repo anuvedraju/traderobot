@@ -11,7 +11,7 @@ class PaperRuntime {
     this.onStatus = status => { this.engine.setConnected(Boolean(status.isFeedConnected && status.isSessionActive)); };
     this.onTick = tick => {
       if (String(tick.subscription_mode) !== '3') return; // Avoid duplicate LTP/depth fills.
-      const exchange = { '2': 'NFO', '4': 'BFO' }[tick.exchange_type]; if (!exchange) return;
+      const exchange = { '1':'NSE','2': 'NFO','3':'BSE','4': 'BFO' }[tick.exchange_type]; if (!exchange) return;
       try { this.engine.onTick({ symboltoken: String(tick.token || tick.symboltoken), exchange,
         at: Number(tick.exchange_timestamp), sequence: tick.sequence_number,
         price: Number(tick.last_traded_price) / 100,
@@ -51,9 +51,9 @@ class PaperRuntime {
     }
   }
   async contract(exchange, token) {
-    const {isPaperOption,paperContract}=require('./contracts');
-    const rows=(await this.loadMaster()).filter(r=>r.exch_seg===exchange&&String(r.token)===String(token)&&isPaperOption(r));
-    if(rows.length!==1)throw new Error('Exact unexpired index or stock option contract required');
+    const {isPaperInstrument,paperContract}=require('./contracts');
+    const rows=(await this.loadMaster()).filter(r=>r.exch_seg===exchange&&String(r.token)===String(token)&&isPaperInstrument(r));
+    if(rows.length!==1)throw new Error('Exact cash equity or unexpired option contract required');
     const c=paperContract(rows[0]);
     return c;
   }

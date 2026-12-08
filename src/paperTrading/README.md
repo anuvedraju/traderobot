@@ -133,7 +133,7 @@ paper-screen handler checks).
 
 Remaining limits: no exchange queue-position model, full-depth sweep, exact tax
 rounding, portfolio/SPAN margin, independent Telegram receiver, or distributed
-paper ledger. Long index and stock options are supported; futures, cash equities and short option entries are excluded. Idle contract-preview subscriptions expire after five minutes; up to 100 paper
+paper ledger. Long index and stock options are supported; futures and short entries are excluded. Idle contract-preview subscriptions expire after five minutes; up to 100 paper
 contracts may be watched concurrently. Live mode-1 subscriptions are unaffected. No real broker order
 is needed for tests; real-session market-data and device visual smoke testing are
 still required before relying on the simulator for comparisons with live results.
@@ -159,6 +159,11 @@ It removes completed trades and logs while retaining active orders, running/clos
 positions and their backing records. Cash, capital, settings, accumulated charges
 and replay keys remain unchanged. It does not call the full account reset.
 
-Paper contract search/validation lives in `contracts.js` and admits unexpired
-OPTIDX/OPTSTK contracts only. Stock options use broker-provided lots and tick sizes.
+Paper contract search/validation lives in `contracts.js` and admits NSE/BSE cash equities and unexpired
+OPTIDX/OPTSTK contracts. Stock options use broker-provided lots and tick sizes.
 This does not extend the index-only Telegram parser/resolver or live execution.
+
+Cash equities use share quantities (lot size 1), broker tick sizes and NSE/BSE
+mode-3 ticks. Index benchmarks (AMXIDX), futures, debt/fund series and short sells
+are not treated as purchasable equities. Search computes the IST date once per
+request and prioritizes exact underlying names before limiting results.

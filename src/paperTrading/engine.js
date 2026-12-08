@@ -107,7 +107,7 @@ class PaperEngine {
     }
     for (const o of s.orders) {
       if (!['BUY','SELL'].includes(o.transactiontype) || !['pending','partial','complete','cancelled','rejected'].includes(o.status) ||
-          !['NFO','BFO'].includes(o.exchange) || !o.symboltoken || !o.tradingsymbol || !Number.isSafeInteger(o.lotSize) || o.lotSize <= 0 || !(o.tickSize > 0) ||
+          !['NSE','BSE','NFO','BFO'].includes(o.exchange) || !o.symboltoken || !o.tradingsymbol || !Number.isSafeInteger(o.lotSize) || o.lotSize <= 0 || !(o.tickSize > 0) ||
           !Number.isSafeInteger(o.filled) || o.filled < 0 || o.filled > o.quantity || !Array.isArray(o.fills) ||
           o.fills.some(f => !Number.isSafeInteger(f.quantity) || f.quantity <= 0 || !(f.price > 0) || !Number.isFinite(f.charges) || f.charges < 0) ||
           o.fills.reduce((sum,f) => sum+f.quantity,0) !== o.filled || !Number.isFinite(o.reserved) || o.reserved < 0) throw new Error('Invalid paper order ledger');
@@ -173,7 +173,7 @@ class PaperEngine {
       if(!['INTRADAY','CARRYFORWARD'].includes(producttype))throw new Error('Invalid paper product');
       if(producttype==='INTRADAY' && session(this.now()).minute>=cutoff)throw new Error('Intraday entries close at 3:25 PM IST; choose carry-forward');
       const c = input.contract;
-      if (!c || !['NFO','BFO'].includes(c.exchange) || !c.symboltoken || !c.tradingsymbol || !Number.isSafeInteger(c.lotSize) || c.lotSize <= 0 || !(c.tickSize > 0)) throw new Error('Verified option contract required');
+      if (!c || !['NSE','BSE','NFO','BFO'].includes(c.exchange) || !c.symboltoken || !c.tradingsymbol || !Number.isSafeInteger(c.lotSize) || c.lotSize <= 0 || !(c.tickSize > 0)) throw new Error('Verified paper instrument required');
       const lots = input.lots ?? this.state.settings.defaultLots;
       if (!Number.isSafeInteger(lots) || lots < 1 || lots > 1000 || !Number.isSafeInteger(lots * c.lotSize)) throw new Error('Invalid lots');
       const type = input.ordertype || 'MARKET';
@@ -216,7 +216,7 @@ class PaperEngine {
     // Freeze/cancel any remainder so a partial entry cannot add new exposure.
     const entry = this.state.orders.find(o => o.orderid === p.entryOrderId);
     if (entry && active(entry)) { entry.status = 'cancelled'; entry.reserved = 0; }
-    const o = { execution_mode: 'PAPER', orderid: `PAPER-O-${crypto.randomUUID()}`, positionId: id, ...Object.fromEntries(['symboltoken','tradingsymbol','exchange','lotSize','tickSize','instrumenttype','underlying','expiry','producttype'].map(k => [k,p[k]])), transactiontype: 'SELL', chargePerOrder:this.state.settings.flatChargePerOrder, ordertype: 'MARKET', quantity: p.quantity, filled: 0, status: 'pending', createdAt: this.now(), eligibleAt: this.now() + this.state.settings.latencyMs, fills: [], reserved: 0 };
+    const o = { execution_mode: 'PAPER', orderid: `PAPER-O-${crypto.randomUUID()}`, positionId: id, ...Object.fromEntries(['symboltoken','tradingsymbol','exchange','lotSize','tickSize','instrumenttype','assetClass','underlying','expiry','producttype'].map(k => [k,p[k]])), transactiontype: 'SELL', chargePerOrder:this.state.settings.flatChargePerOrder, ordertype: 'MARKET', quantity: p.quantity, filled: 0, status: 'pending', createdAt: this.now(), eligibleAt: this.now() + this.state.settings.latencyMs, fills: [], reserved: 0 };
     this.state.orders.push(o); p.trade_status = 'closing';
     this.log('EXIT_REQUESTED', { orderid: o.orderid, positionId: id }); return o;
   }
@@ -270,7 +270,7 @@ class PaperEngine {
         if (side === 'BUY') {
           this.state.cash -= price * qty + fee;
           let p = this.state.positions.find(p => p.entryOrderId === o.orderid);
-          if (!p) { p = { ...Object.fromEntries(['symboltoken','tradingsymbol','exchange','lotSize','tickSize','instrumenttype','underlying','expiry','producttype','stop_loss','take_profit','target','first_peak_autoclose'].map(k => [k,o[k]])), execution_mode: 'PAPER', orderid: `PAPER-P-${crypto.randomUUID()}`, entryOrderId: o.orderid, quantity: 0, buy_price: 0, highest_profit: 0, profit_loss: 0, realized_profit_loss: 0, charges: 0, entryCharges: 0, trade_status: 'running', createdAt: this.now() }; this.state.positions.push(p); }
+          if (!p) { p = { ...Object.fromEntries(['symboltoken','tradingsymbol','exchange','lotSize','tickSize','instrumenttype','assetClass','underlying','expiry','producttype','stop_loss','take_profit','target','first_peak_autoclose'].map(k => [k,o[k]])), execution_mode: 'PAPER', orderid: `PAPER-P-${crypto.randomUUID()}`, entryOrderId: o.orderid, quantity: 0, buy_price: 0, highest_profit: 0, profit_loss: 0, realized_profit_loss: 0, charges: 0, entryCharges: 0, trade_status: 'running', createdAt: this.now() }; this.state.positions.push(p); }
           p.buy_price = (p.buy_price * p.quantity + price * qty) / (p.quantity + qty); p.quantity += qty; p.charges += fee; p.entryCharges += fee;
           o.reserved = active(o) ? this.reserve(o,quote) : 0;
         } else {

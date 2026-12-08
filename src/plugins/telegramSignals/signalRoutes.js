@@ -2,6 +2,7 @@ const express = require("express");
 const { requireFrontendApiKey } = require("../../middleware/requireFrontendApiKey");
 function createRoutes(manager) {
   const router = express.Router(); router.use(requireFrontendApiKey);
+  router.use(require("../../modules/execution/interface").liveRequestGuard);
   // Shared bounded rate window for this single-account trading API.
   let count = 0, started = Date.now();
   router.use((req,res,next) => {

@@ -17,13 +17,14 @@ existing routes; enabling paper never redirects a live BUY button.
 - `runtime.js`: consumes Angel One SNAP_QUOTE ticks and read-only instrument
   metadata. It subscribes in mode 3, separately from live mode-1 subscriptions.
   The official market packet parser exposes best bid/ask and quantities.
-- `routes.js`: API-key protected paper-only endpoints. Every mutation requires
-  `execution_mode: PAPER`. Contract metadata is resolved on the server.
+- `routes.js`: API-key protected paper-only endpoints. Every read and mutation requires
+  `x-execution-mode: PAPER` or body `execution_mode: PAPER`; conflicting tags are rejected. Contract metadata is resolved on the server.
 - `../modules/execution/interface.js`: explicit mode-specific place/modify/cancel
   adapters. Failures cannot fall through to another execution mode.
 - Live HTTP controllers/routes, live store, live socket actions and broker order
-  lifecycle reject paper modes and identities. Legacy live clients without an
-  explicit mode remain LIVE. New live state has `execution_mode: LIVE`.
+  lifecycle reject paper modes and identities. Live order, position, trade-history and Telegram signal/settings APIs require
+  `x-execution-mode: LIVE` or body `execution_mode: LIVE`. Missing and conflicting
+  tags are rejected before handlers run. New live state has `execution_mode: LIVE`.
 
 Paper positions and orders have separate `PAPER-P-` and `PAPER-O-` IDs. Users
 cannot change identities, contracts, side, quantity or execution mode of an
@@ -92,9 +93,22 @@ paper account; a live owner prevents another paper writer. A stale PID lock is
 reclaimed only after proving the old process no longer exists. PID ambiguity or
 snapshot corruption requires operator review; never silently reset data.
 
-On restart, positions and pending orders are restored and resubscribed. Quote
-caches are discarded, and fills wait for a fresh, connected tick. Pending orders
-are not replayed into the live broker. No missed-market/backdated fills are inferred.
+Paper entries support INTRADAY and CARRYFORWARD long option positions. The
+paper-only default position type applies to Telegram approvals/automation and can
+be overridden in the manual desktop/mobile order form. Existing untagged rows
+are treated as intraday. At 15:25 IST the backend cancels unfilled intraday BUY
+remainders and queues market exits for intraday inventory. Carry-forward positions
+are unaffected. Intraday entries are rejected after the cutoff. If the backend or
+feed is offline, no artificial fill is booked; overdue exits await fresh ticks.
+
+Same-day PM2 restarts preserve trade history. On a later IST date's startup,
+completed older history and expired pending entries are removed from the visible
+ledger, while running/closing positions and their backing entry/exit orders remain.
+Cash, settings, accumulated charges and replay tombstones survive cleanup. Today's
+records remain visible even on an afternoon restart. Unfilled DAY orders do not
+carry into another session. Quotes are discarded on restart and execution waits
+for fresh market data. There is no expiry settlement or full broker account model;
+expired carry-forward options require a separate settlement implementation.
 
 Capital changes and history deletion require typing `RESET PAPER TRADING` in the
 reset section. Close all virtual positions and cancel pending entries first. Reset
@@ -123,3 +137,19 @@ paper ledger. Only long index options are currently supported. Idle contract-pre
 contracts may be watched concurrently. Live mode-1 subscriptions are unaffected. No real broker order
 is needed for tests; real-session market-data and device visual smoke testing are
 still required before relying on the simulator for comparisons with live results.
+
+## Client synchronization and rollout
+
+Desktop and mobile API clients tag requests using fixed endpoint ownership, never
+current screen state. A foreign body/header tag aborts the request locally; the
+backend independently validates the same boundary. Paper settings and virtual
+account state synchronize through revisioned paper snapshots. Live Telegram
+settings synchronize through confirmed saves and settings events, with stale
+responses ignored. Settings are independent per mode; simultaneous edits to the
+same settings remain last-save-wins. Telegram account setup and read-only market
+metadata remain shared infrastructure, not execution APIs.
+
+Deploy the updated backend, desktop bundle and mobile client together. Older
+clients without mode tags receive HTTP 400 from guarded APIs; there is no legacy
+fallback to live execution. This mode tag is an isolation guard, not a substitute
+for API-key authentication.

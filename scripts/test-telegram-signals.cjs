@@ -95,3 +95,37 @@ test('deleted-message markers survive reopening the database',()=>{
 test('delete route is protected by existing authentication and accepts the proposal ID',async()=>{
  const {createRoutes}=require('../src/plugins/telegramSignals/signalRoutes');const f=fixture();try{const s=await f.receive(),router=createRoutes(f.manager);assert.equal(router.stack[0].handle.name,'requireFrontendApiKey');const layer=router.stack.find(v=>v.route?.path==='/signals/:id'&&v.route.methods.delete);assert.ok(layer);let body;const res={json:value=>{body=value;},status:()=>res};await layer.route.stack[0].handle({params:{id:s.id}},res);assert.deepEqual(body,{id:s.id,deleted:true});assert.equal(f.store.get(s.id),null);}finally{f.close();}
 });
+
+test('overlapping live refresh cannot overwrite a newer prepared proposal',async()=>{
+ const f=fixture();try{
+  const s=await f.receive(),instrument=s.resolvedInstrument,releases=[];
+  f.resolver.resolve=()=>new Promise(resolve=>releases.push(resolve));
+  const older=f.manager.prepare(s.id,{lots:2}),newer=f.manager.prepare(s.id,{lots:3});
+  releases[1](instrument);const confirmed=await newer;
+  releases[0](instrument);await assert.rejects(older,/Proposal changed/);
+  assert.equal(f.store.get(s.id).orderProposal.id,confirmed.orderProposal.id);
+  assert.equal(f.store.get(s.id).lots,3);assert.equal(f.placed(),0);
+ }finally{f.close();}
+});
+for(const action of ['reject','delete'])test(`live refresh cannot resurrect a proposal after ${action}`,async()=>{
+ const f=fixture();try{
+  const s=await f.receive();let release;
+  f.resolver.resolve=()=>new Promise(resolve=>{release=resolve});
+  const pending=f.manager.prepare(s.id,{lots:2});
+  if(action==='delete')f.manager.deleteProposal(s.id);else f.manager.reject(s.id);
+  release(s.resolvedInstrument);await assert.rejects(pending);
+  assert.equal(f.store.get(s.id)?.status,action==='delete'?undefined:'REJECTED');assert.equal(f.placed(),0);
+ }finally{f.close();}
+});
+test('refresh during live placement validation blocks the stale BUY and revisions increase',async()=>{
+ const f=fixture();try{
+  const s=await f.receive(),instrument=s.resolvedInstrument;let release;
+  const original=f.resolver.resolve;
+  f.resolver.resolve=()=>new Promise(resolve=>{release=resolve});
+  const pending=f.manager.placeBuy(f.request(s),f.response(),f.controller.placeOrder);
+  f.resolver.resolve=original;const refreshed=await f.manager.prepare(s.id,{lots:2});
+  assert.ok(refreshed.revision>s.revision);
+  release(instrument);await assert.rejects(pending,/Proposal changed/);
+  assert.equal(f.placed(),0);assert.equal(f.store.get(s.id).orderProposal.id,refreshed.orderProposal.id);
+ }finally{f.close();}
+});

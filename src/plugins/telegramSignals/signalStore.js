@@ -43,7 +43,7 @@ class SignalStore {
   find(chat, message) { const r = this.db.prepare("SELECT data FROM signals WHERE chat=? AND message=?").get(String(chat),String(message)); return r ? JSON.parse(r.data) : null; }
   create(data) { return this.db.transaction(() => {
     if (this.db.prepare("SELECT 1 FROM deleted_signals WHERE chat=? AND message=?").get(String(data.telegramChatId),String(data.telegramMessageId))) return null;
-    const signal = { ...data, id: crypto.randomUUID(), status: "RECEIVED", auditCreatedAt: new Date().toISOString() };
+    const signal = { ...data, id: crypto.randomUUID(), status: "RECEIVED", revision: 0, auditCreatedAt: new Date().toISOString() };
     const r = this.db.prepare("INSERT OR IGNORE INTO signals VALUES (?,?,?,?,?)").run(signal.id,String(data.telegramChatId),String(data.telegramMessageId),signal.status,JSON.stringify(signal));
     if (!r.changes) return null;
     this.audit(signal.id,"RECEIVED"); return signal;
@@ -52,7 +52,7 @@ class SignalStore {
     const signal = this.get(id);
     if (!signal || !expected.includes(signal.status)) throw new Error("Signal state changed; refresh before retrying");
     if (status !== signal.status && !transitions[signal.status]?.includes(status)) throw new Error(`Invalid transition ${signal.status} → ${status}`);
-    const next = { ...signal, ...patch, status, updatedAt: new Date().toISOString() };
+    const next = { ...signal, ...patch, status, revision: (signal.revision || 0) + 1, updatedAt: new Date().toISOString() };
     this.db.prepare("UPDATE signals SET status=?,data=? WHERE id=?").run(status,JSON.stringify(next),id);
     this.audit(id,status,patch); return next;
   })(); }

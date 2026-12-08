@@ -3,7 +3,8 @@ const { getRuntime } = require('./runtime');
 function routes() {
   const router = express.Router();
   router.use((req,res,next) => {
-    if (req.method !== 'GET' && req.body?.execution_mode !== 'PAPER') return res.status(400).json({ success:false,error:'PAPER execution mode required' });
+    const header = req.get?.('x-execution-mode');
+    if ((req.body?.execution_mode ?? header) !== 'PAPER' || (header != null && header !== 'PAPER')) return res.status(400).json({ success:false,error:'PAPER execution mode required' });
     next();
   });
   const route = fn => async (req,res) => {

@@ -326,7 +326,7 @@ for (const name of ['placeOrder','modifyOrder','cancelOrder','sellMarket']) {
   exports[name] = (req,res) => {
     const input = req.body || {};
     if ((input.execution_mode != null && input.execution_mode !== 'LIVE') ||
-        [input.orderid,input.entry_orderid,input.token].some(id => String(id || '').startsWith('PAPER-')))
+        [input.orderid,input.entry_orderid,input.token,input.symboltoken,input.positionId,input.id].some(id => String(id || '').startsWith('PAPER-')))
       return res.status(400).json({success:false,error:'Live routes accept LIVE execution only'});
     return handler(req,res);
   };

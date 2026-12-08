@@ -92,7 +92,8 @@ class SignalManager{
   async prepare(id,{lots,stopLossAmount}={}){const s=this.store.get(id),settings=this.assertForm(s),generation=this.generation;
     const instrument=await this.resolver.resolve(s.parsedSignal,s.expirySnapshot);const amount=stopLossAmount??s.stopLossAmount??settings.defaultStopLossAmount;
     const orderProposal=buildOrderProposal(s,instrument,lots??s.lots??settings.defaultLots,amount);
-    if(generation!==this.generation)throw new Error('Settings changed; refresh again');this.assertForm(this.store.get(id));
+    if(generation!==this.generation)throw new Error('Settings changed; refresh again');const current=this.store.get(id);this.assertForm(current);
+    if(current.orderProposal?.id!==s.orderProposal?.id)throw new Error('Proposal changed; refresh again');
     return this.change(id,[s.status],'PENDING_APPROVAL',{resolvedInstrument:instrument,orderProposal,lots:orderProposal.lots,quantity:orderProposal.order.quantity,stopLossAmount:amount,validationErrors:[],estimatedRisk:null});
   }
   revalidate(id){return this.prepare(id);}

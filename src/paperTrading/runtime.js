@@ -6,7 +6,7 @@ const { decideEntry } = require('../modules/automation/entryDecision');
 let singleton;
 class PaperRuntime {
   constructor({ feed, loadMaster, resolver, storage, emit = () => {} }) {
-    Object.assign(this, { feed, loadMaster, resolver, emit }); this.watched = new Map(); this.busySignals = new Set();
+    Object.assign(this, { feed, loadMaster, resolver, emit }); this.watched = new Map(); this.busySignals = new Set(); this.closed = false;
     this.engine = new PaperEngine({ storage, onChange: () => {} });
     this.onStatus = status => { this.engine.setConnected(Boolean(status.isFeedConnected && status.isSessionActive)); };
     this.onTick = tick => {
@@ -25,12 +25,14 @@ class PaperRuntime {
     this.onStatus(feed.getFeedStatus());
     for (const c of [...this.engine.state.orders.filter(active), ...this.engine.state.positions.filter(p => p.trade_status !== 'closed')]) this.watch(c);
     this.timer = setInterval(() => {
-      this.pruneWatches();
+      try { this.engine.enforceSession(); this.pruneWatches(); }
+      catch(error) { console.error('Paper session processing halted:',error.message); return; }
       void this.processSignals().catch(error => console.error('Paper signal processing:', error.message));
       try { this.emit('paper:state', this.engine.snapshot()); } catch (_) {}
     }, 1000); this.timer.unref();
   }
   watch(c) {
+    if (this.closed) throw new Error('Paper runtime stopped');
     const key = this.engine.quoteKey(c);
     if (!this.watched.has(key)) {
       this.pruneWatches();
@@ -59,10 +61,12 @@ class PaperRuntime {
   async place(input) {
     if (input.execution_mode !== 'PAPER') throw new Error('PAPER mode required');
     const contract = await this.contract(input.exchange, input.symboltoken);
+    if (this.closed) throw new Error('Paper runtime stopped');
     this.watch(contract);
     return this.engine.execution.place({ ...input, contract, source: 'MANUAL', signalId: null });
   }
   observe(signal) {
+    if (this.closed) return;
     if (!signal?.id || !signal.parsedSignal || signal.invalidated) {
       if (signal?.invalidated && this.engine.state.signals[signal.id]) this.invalidate(signal.id);
       return;
@@ -84,19 +88,24 @@ class PaperRuntime {
     });
   }
   async prepareSignal(id, refresh = false) {
+    if (this.closed) throw new Error('Paper runtime stopped');
     const signal=this.engine.state.signals[id];
     if (!signal || signal.invalidated || signal.orderid || ['REJECTED','EXPIRED'].includes(signal.status)) return signal;
     const age=Date.now()-Date.parse(signal.receivedAt);
-    if (!Number.isFinite(age) || age > Math.max(this.engine.state.settings.maxSignalAgeSeconds,this.engine.state.settings.autoMaxSignalAgeSeconds)*1000) {
+    if (!Number.isFinite(age) || age < -1000 || age > this.engine.state.settings.maxSignalAgeSeconds*1000) {
       this.engine.transaction(()=>{signal.status='EXPIRED';});return signal;
     }
     if (signal.orderProposal && !refresh) { this.watch(signal.resolvedInstrument); return signal; }
-    const settings=this.engine.state.settings;
+    const settings=this.engine.state.settings, initial=JSON.stringify(this.engine.state.settings), proposalId=signal.orderProposal?.id;
     const expiry=settings[{NIFTY:'niftyExpiry',BANKNIFTY:'bankniftyExpiry',SENSEX:'sensexExpiry'}[signal.parsedSignal.underlying]] || signal.expirySnapshot;
     const contract=await this.resolver.resolve(signal.parsedSignal,expiry);
     const current=this.engine.state.signals[id];
-    if (!current || current.invalidated || current.orderid) throw new Error('Paper signal unavailable');
+    if (this.closed || !current || current.invalidated || current.orderid || ['REJECTED','EXPIRED'].includes(current.status)) throw new Error('Paper signal unavailable');
+    if (JSON.stringify(this.engine.state.settings)!==initial || current.orderProposal?.id!==proposalId) throw Object.assign(new Error('Paper proposal changed; refresh again'),{code:'PAPER_PROPOSAL_CHANGED'});
+    const currentAge=Date.now()-Date.parse(current.receivedAt);
+    if (!Number.isFinite(currentAge) || currentAge < -1000 || currentAge > this.engine.state.settings.maxSignalAgeSeconds*1000) throw new Error('Paper signal expired');
     const proposal=buildOrderProposal(current,contract,settings.defaultLots,settings.stopLoss);
+    proposal.order.producttype=settings.defaultProductType;
     this.watch(contract);
     this.engine.transaction(()=>{current.orderProposal=proposal;current.resolvedInstrument=contract;current.expirySnapshot=contract.expiry;current.status='PENDING_APPROVAL';delete current.error;});
     return current;
@@ -109,7 +118,7 @@ class PaperRuntime {
     return this.engine.transaction(()=>{signal.invalidated=true;signal.status='REJECTED';if(action==='delete')signal.deleted=true;return signal;});
   }
   async executeSignal(id, automated = false, input = {}) {
-    if (this.busySignals.has(id)) return;
+    if (this.busySignals.has(id)) throw new Error('Paper signal execution already in progress');
     this.busySignals.add(id);
     try {
       let signal = this.engine.state.signals[id];
@@ -119,19 +128,20 @@ class PaperRuntime {
       const fresh = () => {
         const current = this.engine.state.signals[id];
         const age = Date.now() - Date.parse(current?.receivedAt);
-        if (!current || current.invalidated || !Number.isFinite(age) || age < -1000 || age > (automated ? this.engine.state.settings.autoMaxSignalAgeSeconds : this.engine.state.settings.maxSignalAgeSeconds) * 1000 || !this.engine.state.settings.enabled || (automated && !this.engine.state.settings.autoTradingEnabled) || JSON.stringify(this.engine.state.settings) !== initial) throw new Error('Paper signal expired, disabled or settings changed');
+        if (this.closed || !current || current.invalidated || !Number.isFinite(age) || age < -1000 || age > (automated ? Math.min(this.engine.state.settings.autoMaxSignalAgeSeconds,this.engine.state.settings.maxSignalAgeSeconds) : this.engine.state.settings.maxSignalAgeSeconds) * 1000 || !this.engine.state.settings.enabled || (automated && !this.engine.state.settings.autoTradingEnabled) || JSON.stringify(this.engine.state.settings) !== initial) throw new Error('Paper signal expired, disabled or settings changed');
       };
       fresh();
       const expiry = s[{ NIFTY: 'niftyExpiry', BANKNIFTY: 'bankniftyExpiry', SENSEX: 'sensexExpiry' }[signal.parsedSignal.underlying]];
       const contract = await this.resolver.resolve(signal.parsedSignal, expiry || signal.expirySnapshot);
-      this.watch(contract); fresh();
+      fresh(); this.watch(contract);
       if (!automated && signal.resolvedInstrument && !sameContract(signal.resolvedInstrument,contract)) throw new Error('Paper proposal contract changed; refresh before placing');
       const q = this.engine.quote(contract);
-      if (!automated && input.proposalId && input.proposalId !== signal.orderProposal?.id) throw new Error('Paper proposal changed; refresh before placing');
+      if (!automated && (!signal.orderProposal || !input.proposalId || input.proposalId !== signal.orderProposal.id)) throw new Error('Paper proposal changed; refresh before placing');
       const lots=automated ? s.defaultLots : (input.lots ?? s.defaultLots);
       const stoploss=automated ? s.stopLoss : (input.stoploss ?? s.stopLoss);
       if (!['SIGNAL','MARKET'].includes(input.mode || 'SIGNAL')) throw new Error('Unsupported paper BUY mode');
       const proposal = buildOrderProposal(signal, contract, lots, stoploss, automated ? 'SIGNAL' : input.mode || 'SIGNAL');
+      proposal.order.producttype=input.producttype || s.defaultProductType;
       const decision = automated ? decideEntry(signal.parsedSignal, { price: q.price, at: new Date(q.at).toISOString() }, s, proposal) : {order:proposal.order};
       if (decision.skip) throw new Error(decision.reason);
       if (s.cancelPreviousAutoOrders && automated) {
@@ -141,31 +151,32 @@ class PaperRuntime {
       }
       fresh();
       const order = this.engine.execution.place({ ...decision.order, execution_mode: 'PAPER', contract,
-        lots: proposal.lots, clientOrderId: `paper-signal-${id}`, source: automated ? 'TELEGRAM_AUTO' : 'TELEGRAM_APPROVED', signalId: id });
+        producttype:input.producttype || s.defaultProductType, lots: proposal.lots, clientOrderId: `paper-signal-${id}`, source: automated ? 'TELEGRAM_AUTO' : 'TELEGRAM_APPROVED', signalId: id });
       this.engine.transaction(() => { signal = this.engine.state.signals[id]; signal.orderid = order.orderid; signal.status = 'SUBMITTED'; delete signal.error; this.engine.log('SIGNAL_EXECUTED', { signalId: id, orderid: order.orderid }); });
       return order;
     } finally { this.busySignals.delete(id); }
   }
   async processSignals() {
-    if (this.engine.fault) return;
+    if (this.closed || this.engine.fault) return;
     for (const signal of Object.values(this.engine.state.signals).filter(s=>!s.orderid&&!s.invalidated&&!['EXPIRED','REJECTED'].includes(s.status))) {
       try { await this.prepareSignal(signal.id); }
-      catch(error) { const current=this.engine.state.signals[signal.id]; if(current && current.error!==error.message)this.engine.transaction(()=>{current.status='NEEDS_REVIEW';current.error=error.message;}); }
+      catch(error) { if(this.closed)return; if(error.code==='PAPER_PROPOSAL_CHANGED')continue; const current=this.engine.state.signals[signal.id]; if(current && !current.invalidated && !current.orderid && !['EXPIRED','REJECTED'].includes(current.status) && current.error!==error.message)this.engine.transaction(()=>{current.status='NEEDS_REVIEW';current.error=error.message;}); }
     }
     if (!this.engine.state.settings.enabled || !this.engine.state.settings.autoTradingEnabled) return;
     for (const signal of Object.values(this.engine.state.signals).filter(s => !s.orderid && !s.invalidated && !['EXPIRED','REJECTED'].includes(s.status))) {
       try { await this.executeSignal(signal.id,true); }
       catch (error) {
+        if (this.closed) return;
         const current = this.engine.state.signals[signal.id];
         if (current && current.error !== error.message) this.engine.transaction(() => {
           current.error = error.message;
-          if (Date.now() - Date.parse(current.receivedAt) > this.engine.state.settings.autoMaxSignalAgeSeconds * 1000) current.status = 'EXPIRED';
+          if (Date.now() - Date.parse(current.receivedAt) > this.engine.state.settings.maxSignalAgeSeconds * 1000) current.status = 'EXPIRED';
           this.engine.log('SIGNAL_BLOCKED', { signalId: signal.id, reason: error.message });
         });
       }
     }
   }
-  close() { clearInterval(this.timer); this.feed.feedEmitter.off('tick',this.onTick); this.feed.feedEmitter.off('feedStatus',this.onStatus); this.engine.storage.close?.(); }
+  close() { if (this.closed) return; this.closed = true; clearInterval(this.timer); this.feed.feedEmitter.off('tick',this.onTick); this.feed.feedEmitter.off('feedStatus',this.onStatus); this.engine.storage.close?.(); }
 }
 function getRuntime() {
   if (!singleton) {

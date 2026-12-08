@@ -1,11 +1,12 @@
 // No broker client, live store or live event emitter may be imported here.
 const crypto = require('node:crypto');
+const { session, intraday, cutoff } = require('./session');
 const { createPositionStrategy } = require('../modules/trading/positionStrategy');
 const { executionInterface } = require('../modules/execution/interface');
 const round = n => Math.round(n * 100) / 100;
 const active = o => ['pending', 'partial'].includes(o.status);
 const defaults = {
-  enabled: false, autoTradingEnabled: false, capital: 100000, defaultLots: 1, stopLoss: 800,
+  defaultProductType: 'INTRADAY', enabled: false, autoTradingEnabled: false, capital: 100000, defaultLots: 1, stopLoss: 800,
   latencyMs: 250, slippageBps: 5, spreadBps: 10, maxAgeMs: 2000, fallbackLotsPerTick: 1,
   flatChargePerOrder: 38,
   niftyMaxLateEntryPoints: 2, bankniftyMaxLateEntryPoints: 2, sensexMaxLateEntryPoints: 2, autoMaxSignalAgeSeconds: 60,
@@ -18,6 +19,7 @@ function settings(input, previous = defaults) {
   for (const [key, value] of Object.entries(input)) {
     if (!Object.hasOwn(defaults, key)) throw new Error(`Unknown paper setting: ${key}`);
     if (typeof defaults[key] === 'boolean') { if (typeof value !== 'boolean') throw new Error(`Invalid ${key}`); }
+    else if (key === 'defaultProductType') { if (!['INTRADAY','CARRYFORWARD'].includes(value)) throw new Error('Invalid paper product'); }
     else if (typeof defaults[key] === 'string') { if (typeof value !== 'string' || (value && !/^\d{4}-\d{2}-\d{2}$/.test(value))) throw new Error(`Invalid ${key}`); }
     else if (!Number.isFinite(value) || value < 0 || value > 1e9) throw new Error(`Invalid ${key}`);
     next[key] = value;
@@ -37,6 +39,41 @@ class PaperEngine {
       updateTrade: (id, patch) => { const p = this.position(id); if (patch.execution_mode || patch.orderid) throw new Error('Immutable paper identity'); Object.assign(p, patch); },
       closeTrade: id => this.closeInternal(id), startSearchCooldown: () => { this.state.cooldownUntil = this.now() + 300000; },
       logger: { log: message => this.log('STRATEGY', { message }) },
+    });
+    this.startSession();
+  }
+  startSession() {
+    const today=session(this.now()).date;
+    const timestamps=[...this.state.orders.map(o=>o.createdAt),...this.state.logs.map(l=>l.at)].filter(Number.isFinite);
+    const previous=this.state.historyDate || (timestamps.length ? session(Math.max(...timestamps)).date : today);
+    if(this.state.historyDate===today){this.enforceSession();return;}
+    this.transaction(()=>{
+      if(previous<today){
+        // Keep inventory and its backing entry/exit records; never erase an open liability.
+        const running=this.state.positions.filter(p=>p.trade_status!=='closed'||(p.closedAt&&session(p.closedAt).date>=today));
+        const ids=new Set(running.map(p=>p.orderid)),entries=new Set(running.map(p=>p.entryOrderId));
+        const retained=this.state.orders.filter(o=>session(o.createdAt).date>=today||entries.has(o.orderid)||ids.has(o.positionId));
+        this.state.archivedCharges=(this.state.archivedCharges||0)+this.state.orders.filter(o=>!retained.includes(o)).reduce((sum,o)=>sum+o.fills.reduce((n,f)=>n+f.charges,0),0);
+        this.state.orders=retained;this.state.positions=running;this.state.logs=this.state.logs.filter(l=>session(l.at).date>=today);
+        // Preserve replay tombstones without displaying yesterday's proposal cards.
+        for(const signal of Object.values(this.state.signals))if(Date.parse(signal.receivedAt)<Date.parse(today+'T00:00:00+05:30'))signal.archived=true;
+        this.log('SESSION_HISTORY_CLEARED',{previous,today});
+      }
+      this.state.historyDate=today;
+    });
+    this.enforceSession();
+  }
+  enforceSession() {
+    if(this.fault)return;
+    const current=session(this.now());
+    const due=row=>intraday(row)&&(session(row.createdAt).date<current.date||current.minute>=cutoff);
+    const entries=this.state.orders.filter(o=>active(o)&&o.transactiontype==='BUY'&&(session(o.createdAt).date<current.date||due(o)));
+    const positions=this.state.positions.filter(p=>p.trade_status==='running'&&due(p));
+    if(!entries.length&&!positions.length)return;
+    this.transaction(()=>{
+      for(const o of entries){o.status='cancelled';o.reserved=0;}
+      for(const p of positions){const exit=this.closeInternal(p.orderid);exit.exitReason='INTRADAY_1525';}
+      this.log('INTRADAY_SQUARE_OFF',{positions:positions.length,cancelledEntries:entries.length});
     });
   }
   migrateTrailingDefaults() {
@@ -121,7 +158,7 @@ class PaperEngine {
     if (input.execution_mode !== 'PAPER') throw new Error('PAPER mode required');
     const key = input.clientOrderId;
     if (typeof key !== 'string' || key.length < 8 || key.length > 160) throw new Error('Unique clientOrderId required');
-    const fingerprint = JSON.stringify([input.contract, input.ordertype, input.lots, input.price, input.triggerprice, input.stoploss, input.take_profit, input.target, input.transactiontype, input.positionId]);
+    const fingerprint = JSON.stringify([input.contract, input.ordertype, input.lots, input.price, input.triggerprice, input.stoploss, input.take_profit, input.target, input.transactiontype, input.positionId, input.producttype || this.state.settings.defaultProductType]);
     if (this.state.keys[key]) {
       const prior = this.state.keys[key]; if (prior.fingerprint !== fingerprint) throw new Error('Idempotency key reused with different input');
       const existing = this.state.orders.find(o => o.orderid === prior.orderid);
@@ -132,6 +169,9 @@ class PaperEngine {
       if (input.transactiontype === 'SELL') { const order = this.closeInternal(input.positionId); if (order) this.state.keys[key] = { orderid: order.orderid, fingerprint }; return order; }
       if (input.transactiontype && input.transactiontype !== 'BUY') throw new Error('Only long option entries supported');
       if (!this.state.settings.enabled || this.now() < this.state.cooldownUntil) throw new Error('Paper entries disabled or stop-loss cooldown active');
+      const producttype=input.producttype || this.state.settings.defaultProductType;
+      if(!['INTRADAY','CARRYFORWARD'].includes(producttype))throw new Error('Invalid paper product');
+      if(producttype==='INTRADAY' && session(this.now()).minute>=cutoff)throw new Error('Intraday entries close at 3:25 PM IST; choose carry-forward');
       const c = input.contract;
       if (!c || !['NFO','BFO'].includes(c.exchange) || !c.symboltoken || !c.tradingsymbol || !Number.isSafeInteger(c.lotSize) || c.lotSize <= 0 || !(c.tickSize > 0)) throw new Error('Verified option contract required');
       const lots = input.lots ?? this.state.settings.defaultLots;
@@ -144,7 +184,7 @@ class PaperEngine {
       const stop = input.stoploss ?? this.state.settings.stopLoss;
       if (!Number.isFinite(stop) || stop < 0 || (input.take_profit != null && !Number.isFinite(input.take_profit)) || (input.target != null && (!Number.isFinite(input.target) || input.target <= 0 || input.target > 100))) throw new Error('Invalid risk settings');
       const q = this.quote(c);
-      const order = { ...c, execution_mode: 'PAPER', orderid: `PAPER-O-${crypto.randomUUID()}`, transactiontype: 'BUY', chargePerOrder:this.state.settings.flatChargePerOrder, ordertype: type, lots, quantity: lots * c.lotSize, price, triggerprice,
+      const order = { ...c, execution_mode: 'PAPER', orderid: `PAPER-O-${crypto.randomUUID()}`, producttype, transactiontype: 'BUY', chargePerOrder:this.state.settings.flatChargePerOrder, ordertype: type, lots, quantity: lots * c.lotSize, price, triggerprice,
         stop_loss: stop, take_profit: input.take_profit ?? null, target: input.target ?? null, first_peak_autoclose: true,
         filled: 0, status: 'pending', triggered: false, createdAt: this.now(), eligibleAt: this.now() + this.state.settings.latencyMs, source: input.source || 'MANUAL', signalId: input.signalId || null, fills: [], reserved: 0 };
       order.reserved = this.reserve(order, q);
@@ -176,7 +216,7 @@ class PaperEngine {
     // Freeze/cancel any remainder so a partial entry cannot add new exposure.
     const entry = this.state.orders.find(o => o.orderid === p.entryOrderId);
     if (entry && active(entry)) { entry.status = 'cancelled'; entry.reserved = 0; }
-    const o = { execution_mode: 'PAPER', orderid: `PAPER-O-${crypto.randomUUID()}`, positionId: id, ...Object.fromEntries(['symboltoken','tradingsymbol','exchange','lotSize','tickSize'].map(k => [k,p[k]])), transactiontype: 'SELL', chargePerOrder:this.state.settings.flatChargePerOrder, ordertype: 'MARKET', quantity: p.quantity, filled: 0, status: 'pending', createdAt: this.now(), eligibleAt: this.now() + this.state.settings.latencyMs, fills: [], reserved: 0 };
+    const o = { execution_mode: 'PAPER', orderid: `PAPER-O-${crypto.randomUUID()}`, positionId: id, ...Object.fromEntries(['symboltoken','tradingsymbol','exchange','lotSize','tickSize','producttype'].map(k => [k,p[k]])), transactiontype: 'SELL', chargePerOrder:this.state.settings.flatChargePerOrder, ordertype: 'MARKET', quantity: p.quantity, filled: 0, status: 'pending', createdAt: this.now(), eligibleAt: this.now() + this.state.settings.latencyMs, fills: [], reserved: 0 };
     this.state.orders.push(o); p.trade_status = 'closing';
     this.log('EXIT_REQUESTED', { orderid: o.orderid, positionId: id }); return o;
   }
@@ -192,6 +232,7 @@ class PaperEngine {
     this.log('RISK_CHANGED', { positionId: id, patch }); return p;
   }); }
   onTick(q) {
+    this.enforceSession();
     if (!this.connected || !Number.isFinite(q.price) || q.price <= 0 || !Number.isFinite(q.at) || this.now() - q.at > this.state.settings.maxAgeMs || q.at > this.now() + 1000) return;
     const key = this.quoteKey(q), old = this.quotes.get(key);
     if (old && (q.at < old.at || (q.at === old.at && Number(q.sequence) <= Number(old.sequence)))) return;
@@ -229,7 +270,7 @@ class PaperEngine {
         if (side === 'BUY') {
           this.state.cash -= price * qty + fee;
           let p = this.state.positions.find(p => p.entryOrderId === o.orderid);
-          if (!p) { p = { ...Object.fromEntries(['symboltoken','tradingsymbol','exchange','lotSize','tickSize','stop_loss','take_profit','target','first_peak_autoclose'].map(k => [k,o[k]])), execution_mode: 'PAPER', orderid: `PAPER-P-${crypto.randomUUID()}`, entryOrderId: o.orderid, quantity: 0, buy_price: 0, highest_profit: 0, profit_loss: 0, realized_profit_loss: 0, charges: 0, entryCharges: 0, trade_status: 'running', createdAt: this.now() }; this.state.positions.push(p); }
+          if (!p) { p = { ...Object.fromEntries(['symboltoken','tradingsymbol','exchange','lotSize','tickSize','producttype','stop_loss','take_profit','target','first_peak_autoclose'].map(k => [k,o[k]])), execution_mode: 'PAPER', orderid: `PAPER-P-${crypto.randomUUID()}`, entryOrderId: o.orderid, quantity: 0, buy_price: 0, highest_profit: 0, profit_loss: 0, realized_profit_loss: 0, charges: 0, entryCharges: 0, trade_status: 'running', createdAt: this.now() }; this.state.positions.push(p); }
           p.buy_price = (p.buy_price * p.quantity + price * qty) / (p.quantity + qty); p.quantity += qty; p.charges += fee; p.entryCharges += fee;
           o.reserved = active(o) ? this.reserve(o,quote) : 0;
         } else {
@@ -257,7 +298,7 @@ class PaperEngine {
     if (this.state.positions.some(p => p.trade_status !== 'closed') || this.state.orders.some(active)) throw new Error('Close positions and cancel pending orders before resetting');
     if (!Number.isFinite(capital) || capital <= 0 || capital > 1e9) throw new Error('Invalid virtual capital');
     return this.transaction(() => {
-      this.state.settings.capital = capital; this.state.cash = capital; this.state.orders = []; this.state.positions = []; this.state.cooldownUntil = 0;
+      this.state.archivedCharges=0; this.state.settings.capital = capital; this.state.cash = capital; this.state.orders = []; this.state.positions = []; this.state.cooldownUntil = 0;
       this.state.signals = Object.fromEntries(Object.values(this.state.signals).map(signal => [signal.id, {
         id: signal.id, execution_mode: 'PAPER', orderid: signal.orderid || null, invalidated: true, archived: true,
       }]));
@@ -275,7 +316,7 @@ class PaperEngine {
         const order = s.orders.find(o => o.orderid === signal.orderid);
         return { ...signal, status: signal.invalidated ? 'INVALIDATED' : order ? ({complete:'FILLED',partial:'PARTIALLY_FILLED',cancelled:'CANCELLED',rejected:'REJECTED',pending:'SUBMITTED'}[order.status] || signal.status) : signal.status };
       }), logs: s.logs.slice(-200), health: { connected: this.connected, fault: this.fault },
-      account: { capital: s.settings.capital, cash: round(s.cash), reserved: round(this.reserved()), available: round(s.cash-this.reserved()), equity: round(equity), pnl: round(equity-s.settings.capital), charges: round(s.orders.reduce((sum,o) => sum + o.fills.reduce((v,f) => v+f.charges,0),0)) } };
+      account: { capital: s.settings.capital, cash: round(s.cash), reserved: round(this.reserved()), available: round(s.cash-this.reserved()), equity: round(equity), pnl: round(equity-s.settings.capital), charges: round((s.archivedCharges||0)+s.orders.reduce((sum,o) => sum + o.fills.reduce((v,f) => v+f.charges,0),0)) } };
   }
 }
 module.exports = { PaperEngine, defaults, settings, active };

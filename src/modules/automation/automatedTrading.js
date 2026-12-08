@@ -49,7 +49,14 @@ class AutomatedTrading {
       const task = this.queue.then(() => this.execute(id));
       this.queue = task.catch(error => {
         // Errors belong to this proposal, never the Telegram worker or live manager.
-        try { this.skip(id, error.message); } catch (_) {}
+        try {
+          const current = this.store.get(id);
+          if (current?.status === 'ORDER_SUBMITTING') this.manager.change(id, ['ORDER_SUBMITTING'], 'EXECUTION_UNKNOWN', {
+            executionError: 'Order submission status unknown; reconcile before another entry',
+            automation: { ...current.automation, decision: 'EXECUTION_UNKNOWN', reason: 'Order submission status unknown' },
+          });
+          else this.skip(id, error.message);
+        } catch (_) {}
       });
       return this.queue;
     } catch (_) { return this.queue; }
@@ -147,6 +154,10 @@ class AutomatedTrading {
         if (!expected || row.ordertag !== signal.executionTag || String(row.transactiontype).toUpperCase() !== 'BUY' ||
           String(row.symboltoken) !== String(expected.symboltoken) || row.exchange !== expected.exchange) { unresolved = true; continue; }
         const status = statusOf(row), filled = filledQuantity(row);
+        const requested = Number(expected.quantity);
+        if (!Number.isSafeInteger(filled) || filled < 0 || !Number.isSafeInteger(requested) || requested <= 0 || filled > requested || (status === 'complete' && filled !== requested)) {
+          unresolved = true; continue;
+        }
         needsLiveRecovery = Boolean(await this.adopt(signal, row)) || needsLiveRecovery;
         const next = filled > 0 ? status === 'complete' ? 'FILLED' : 'PARTIALLY_FILLED' :
           status === 'rejected' ? 'REJECTED' : status === 'cancelled' ? 'CANCELLED' : 'ORDER_SUBMITTED';

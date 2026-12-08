@@ -267,3 +267,33 @@ test('healthy periodic proposal reconciliation does not restart live recovery or
     assert.equal(recoveries,1);
   } finally { f.close(); }
 });
+
+for (const mode of ['missing','invalid','overfill','incomplete-complete']) test(`recovery blocks ${mode} fill quantities before adopting inventory`,async()=>{
+ const f=fixture({timeout:true});let adopted=0;try{
+  const s=await f.receive();await f.automation.queue;
+  const row={...f.store.get(s.id).orderProposal.order,orderid:'uncertain',ordertag:f.store.get(s.id).executionTag,status:'open',filledshares:'0'};
+  if(mode==='missing')delete row.filledshares;
+  if(mode==='invalid')row.filledshares='NaN';
+  if(mode==='overfill')row.filledshares='50';
+  if(mode==='incomplete-complete'){row.status='complete';row.filledshares='0';}
+  f.book.push(row);f.automation.adopt=async()=>{adopted++;};
+  await f.automation.reconcile();
+  assert.equal(f.automation.status().ready,false);assert.equal(adopted,0);
+  assert.equal(f.store.get(s.id).status,'EXECUTION_UNKNOWN');assert.equal(f.calls(),1);
+  row.status='complete';row.filledshares=String(row.quantity);
+  await f.automation.reconcile();assert.equal(f.automation.status().ready,true);
+  assert.equal(f.store.get(s.id).status,'FILLED');assert.equal(f.calls(),1);
+ }finally{f.close();}
+});
+
+for(const committed of [false,true]) test(`unexpected submit exception ${committed?'after':'before'} durable commit cannot retry`,async()=>{
+ const f=fixture();try{
+  let submissions=0;
+  f.automation.submit=async(body,context)=>{submissions++;if(committed)context.beforeSubmit();throw new Error('Unexpected transport failure');};
+  const s=await f.receive();await f.automation.queue;
+  const current=f.store.get(s.id);
+  assert.equal(current.status,committed?'EXECUTION_UNKNOWN':'NEEDS_REVIEW');
+  if(committed)assert.equal(current.automation.decision,'EXECUTION_UNKNOWN');
+  await f.automation.enqueue(s.id);assert.equal(submissions,1);assert.equal(f.calls(),0);
+ }finally{f.close();}
+});

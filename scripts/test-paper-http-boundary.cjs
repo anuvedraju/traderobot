@@ -8,8 +8,29 @@ moduleStub.exports.routes();
 const response=()=>({status(n){this.code=n;return this},json(body){this.body=body;return this}});
 (async()=>{
  for(const mode of [undefined,'LIVE','paper']){const res=response();middleware[0]({method:'POST',body:{execution_mode:mode}},res,()=>assert.fail('mode bypass'));assert.equal(res.code,400)}
+ // Reads and conflicting body/header tags must fail closed as well.
+ for(const method of ['GET','POST']) for(const bodyMode of [undefined,'LIVE','PAPER']) for(const header of [undefined,'LIVE','PAPER']) {
+  let allowed=false;const res=response();
+  middleware[0]({method,body:{execution_mode:bodyMode},get:()=>header},res,()=>{allowed=true});
+  assert.equal(allowed,(bodyMode??header)==='PAPER'&&(header==null||header==='PAPER'));
+ }
+ const {liveRequestGuard}=require('../src/modules/execution/interface');
+ for(const bodyMode of [undefined,'LIVE','PAPER']) for(const header of [undefined,'LIVE','PAPER']) {
+  let allowed=false;const res=response();
+  liveRequestGuard({body:{execution_mode:bodyMode},get:()=>header},res,()=>{allowed=true});
+  assert.equal(allowed,(bodyMode??header)==='LIVE'&&(header==null||header==='LIVE'));
+ }
+ for(const field of ['orderid','entry_orderid','token','symboltoken','positionId','id']) {
+  let allowed=false;liveRequestGuard({body:{[field]:'PAPER-test'},get:()=> 'LIVE'},response(),()=>{allowed=true});assert.equal(allowed,false);
+ }
+ for(const file of ['orderRoutes','tradesRoutes','positionRoutes']) {
+  const liveRouter=require(`../src/routes/${file}`);
+  assert.ok(liveRouter.stack.some(layer=>layer.handle===liveRequestGuard),`${file} must guard reads and writes`);
+ }
+ const signalRouter=require('../src/plugins/telegramSignals/signalRoutes').createRoutes({});
+ assert.ok(signalRouter.stack.some(layer=>layer.handle===liveRequestGuard),'live settings/signals require mode guard');
  const paths=['orders','orders/:id/modify','orders/:id/cancel','positions/:id/close','positions/:id/risk','settings','reset','signals/:id/execute'];
  for(const p of paths){const req={method:'POST',body:{execution_mode:'PAPER'},params:{id:'PAPER-test'}};middleware[0](req,response(),()=>{});await handlers[`POST /${p}`](req,response())}
  assert.equal(calls.length,8);assert.ok(calls.every(([name])=>['place','modify','cancel','close','risk','settings','reset','signal'].includes(name)));
- console.log('PASS: paper HTTP mutations require PAPER mode and dispatch exclusively to paper handlers');
+ console.log('PASS: live/paper APIs reject missing, foreign and conflicting modes; all live trading/settings routers are guarded; paper mutations dispatch exclusively to paper handlers');
 })().catch(e=>{console.error(e);process.exitCode=1});

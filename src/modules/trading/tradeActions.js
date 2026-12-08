@@ -3,7 +3,7 @@ function createTradeActionHandler({ socket, getTrades, updateTrade, closeTrade, 
   const console = logger;
   return async (data = {}) => {
     try {
-      if ((data.execution_mode != null && data.execution_mode !== "LIVE") || String(data.orderid || "").startsWith("PAPER-")) throw new Error("Paper action forbidden on live channel");
+      if ((data.execution_mode != null && data.execution_mode !== "LIVE") || [data.orderid,data.token,data.symboltoken,data.positionId].some(id=>String(id||" ").startsWith("PAPER-"))) throw new Error("Paper action forbidden on live channel");
       const { token, type } = data;
       if (!token || !type)
         return console.warn("⚠️ Invalid updateTrade payload:", data);

@@ -8,7 +8,7 @@ const live = executionInterface('LIVE', {
   modify: ({request,response}) => controller.modifyOrder(request,response),
   cancel: ({request,response}) => controller.cancelOrder(request,response),
 });
-const call = action => (req,res) => live[action]({ ...req.body, execution_mode: req.body?.execution_mode ?? 'LIVE', request:req, response:res });
+const call = action => (req,res) => live[action]({ ...req.body, execution_mode: req.body?.execution_mode ?? req.get('x-execution-mode'), request:req, response:res });
 const placeOrder = call('place'), modifyOrder = call('modify'), cancelOrder = call('cancel');
 const { sellMarket, getAllOrders } = controller;
 

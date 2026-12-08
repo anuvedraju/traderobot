@@ -9,18 +9,18 @@ const store = { getTrades: () => trades };
 let recovered = 0, intervalMs;
 const moduleStub = { exports: {} };
 const mocks = {
-  '../controllers/authorizationController': { getSmartApi: () => ({ getOrderBook: () => {
+  '../../common/controllers/authorizationController': { getSmartApi: () => ({ getOrderBook: () => {
     fetches++;
     return new Promise(done => { resolve = done; });
   } }) },
-  '../data/trades': store, './angelFeed': { feedEmitter },
+  '../data/trades': store, '../../common/services/angelFeed': { feedEmitter },
   '../functions': { async recoverCloseOrders(orders) {
     recovered++;
     assert.equal(updates.at(-1).orderid, 'exit', 'apply broker exit status before recovery');
     assert.equal(orders[0].orderid, 'exit');
   } },
 };
-vm.runInNewContext(fs.readFileSync('src/services/orderReconciliation.js', 'utf8'), {
+vm.runInNewContext(fs.readFileSync('src/liveTrading/services/orderReconciliation.js', 'utf8'), {
   module: moduleStub, exports: moduleStub.exports, require: name => mocks[name], console,
   setInterval: (_, ms) => { intervalMs = ms; return { unref() {} }; },
 });

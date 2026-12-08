@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-function freshQuote(){delete require.cache[require.resolve('../src/plugins/telegramSignals/proposalQuote')];return require('../src/plugins/telegramSignals/proposalQuote').proposalQuote;}
+function freshQuote(){delete require.cache[require.resolve('../src/liveTrading/telegram/proposalQuote')];return require('../src/liveTrading/telegram/proposalQuote').proposalQuote;}
 const signal={orderProposal:{order:{exchange:'NFO',symboltoken:'123'}}};
 test('quote uses exact token/exchange and rupees without paise conversion; bounds request rate',async()=>{
  const quote=freshQuote();let calls=0;
@@ -12,7 +12,7 @@ test('missing/wrong contract quotes and broker failures return unavailable',asyn
  assert.equal(await freshQuote()(signal,()=>{throw new Error('not logged in');}),null);
 });
 test('automated quotes require an exact fresh exchange timestamp, not just fresh HTTP receipt',async()=>{
- const {quoteTime}=require('../src/modules/automation/quoteTime');
+ const {quoteTime}=require('../src/common/automation/quoteTime');
  assert.equal(quoteTime('30-Nov-2026 10:00:00'),Date.parse('2026-11-30T10:00:00+05:30'));
  for(const time of [undefined,new Date(Date.now()-10000).toISOString(),new Date().toISOString()]){
   const quote=freshQuote();let calls=0;

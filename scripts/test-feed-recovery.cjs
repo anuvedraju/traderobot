@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const harness = require('./helpers/feedHarness.cjs');
-const { parseMarketTick } = require('../src/modules/realtime/marketProtocol');
+const { parseMarketTick } = require('../src/common/realtime/marketProtocol');
 const tokens = { jwtToken: 'test', feedToken: 'test' };
 async function started() {
   const h = harness();

@@ -18,8 +18,8 @@ function load(file, mocks) {
 
 function scenario(takeProfit, exchange = 'NFO') {
   const feedEmitter = new EventEmitter();
-  const store = load('src/data/trades.js', {
-    '../services/angelFeed': { subscribeTokens() {} },
+  const store = load('src/liveTrading/data/trades.js', {
+    '../../common/services/angelFeed': { subscribeTokens() {} },
     fs: { writeFileSync() {} },
   });
   const trade = store.addTrade({
@@ -28,8 +28,8 @@ function scenario(takeProfit, exchange = 'NFO') {
     trade_status: 'running', take_profit: takeProfit, exchange,
   });
   const closes = [];
-  load('src/tradeManager.js', {
-    './services/angelFeed': { feedEmitter }, './data/trades': store,
+  load('src/liveTrading/tradeManager.js', {
+    '../common/services/angelFeed': { feedEmitter }, './data/trades': store,
     './functions': { closeTrade: token => closes.push(token) },
     './services/searchCooldown': { startSearchCooldown() {} },
   }).initTradeManager();

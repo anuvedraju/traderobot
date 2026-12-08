@@ -7,16 +7,16 @@ plugin. `src/app.js` mounts the existing authenticated REST routes.
 
 - `src/routes/`: HTTP paths and middleware registration.
 - `src/controllers/`: request validation, response envelopes and broker operations.
-- `src/modules/trading/normalization.js`: broker token/status/price conversion.
-- `src/modules/trading/positionStrategy.js`: ordered stop, profit-floor, peak and
+- `src/liveTrading/trading/normalization.js`: broker token/status/price conversion.
+- `src/common/trading/positionStrategy.js`: ordered stop, profit-floor, peak and
   trailing rules. Amounts are total-position rupees; feed prices arrive in paise.
-- `src/modules/trading/orderLifecycle.js`: broker entry/exit events and state transitions.
-- `src/modules/trading/closeExecution.js`: close submission, per-entry locks and
+- `src/liveTrading/trading/orderLifecycle.js`: broker entry/exit events and state transitions.
+- `src/liveTrading/trading/closeExecution.js`: close submission, per-entry locks and
   ambiguous-response handling. Submission is distinct from a confirmed fill.
-- `src/modules/trading/tradeActions.js`: web/mobile socket actions and entry selection.
-- `src/tradeManager.js`: constructs strategy/lifecycle handlers and registers feed listeners once.
-- `src/functions.js`: compatibility entry point for the singleton close executor.
-- `src/data/trades.js`: authoritative in-memory trade state, events and snapshots.
+- `src/liveTrading/trading/tradeActions.js`: web/mobile socket actions and entry selection.
+- `src/liveTrading/tradeManager.js`: constructs strategy/lifecycle handlers and registers feed listeners once.
+- `src/liveTrading/functions.js`: compatibility entry point for the singleton close executor.
+- `src/liveTrading/data/trades.js`: authoritative in-memory trade state, events and snapshots.
 - `src/services/`: broker feeds, socket delivery, reconciliation and sell validation.
 - `src/plugins/telegramSignals/`: optional Telegram integration with its own lifecycle.
 
@@ -50,7 +50,7 @@ for earlier investigations. This refactor does not claim to resolve those gaps.
 
 ## Feed recovery
 
-`src/modules/realtime/reconnectingSocket.js` owns the market and order transports
+`src/common/realtime/reconnectingSocket.js` owns the market and order transports
 independently. Each channel has one connection attempt, handshake deadline,
 heartbeat and retry timer. The first retry waits 500 ms; repeated failures back
 off to a 5-second cap and continue indefinitely. A successful connection resets

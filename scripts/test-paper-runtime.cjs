@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PaperRuntime } = require('../src/paperTrading/runtime');
-const { parseMarketTick } = require('../src/modules/realtime/marketProtocol');
+const { parseMarketTick } = require('../src/common/realtime/marketProtocol');
 const now = Date.now();
 const c={symboltoken:'123',tradingsymbol:'SENSEX_TEST',exchange:'BFO',lotSize:20,tickSize:0.05,expiry:'2099-12-31'};
 let disk, resolveContract, calls=0;

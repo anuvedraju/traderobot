@@ -1,8 +1,8 @@
 // No broker client, live store or live event emitter may be imported here.
 const crypto = require('node:crypto');
 const { session, intraday, cutoff } = require('./session');
-const { createPositionStrategy } = require('../modules/trading/positionStrategy');
-const { executionInterface } = require('../modules/execution/interface');
+const { createPositionStrategy } = require('../common/trading/positionStrategy');
+const { executionInterface } = require('../common/execution/interface');
 const round = n => Math.round(n * 100) / 100;
 const active = o => ['pending', 'partial'].includes(o.status);
 const defaults = {

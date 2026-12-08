@@ -20,12 +20,12 @@ function replay(exchange, fields, prices) {
     updateTrade(token, updates) { actions.push(['update', token, { ...updates }]); Object.assign(trade, updates); },
   };
   const mocks = {
-    './services/angelFeed': { feedEmitter }, './data/trades': store,
+    '../common/services/angelFeed': { feedEmitter }, './data/trades': store,
     './services/searchCooldown': { startSearchCooldown() { actions.push(['cooldown']); } },
     './functions': { closeTrade(token) { actions.push(['close', token]); } },
   };
   const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(path.join(root, 'src/tradeManager.js'), 'utf8'), {
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src/liveTrading/tradeManager.js'), 'utf8'), {
     module, exports: module.exports, require(name) {
         if (require('./helpers/refactorModules.cjs').resolve(name)) return require('./helpers/refactorModules.cjs').resolve(name);
       assert.ok(Object.hasOwn(mocks, name), `Unmocked dependency: ${name}`);

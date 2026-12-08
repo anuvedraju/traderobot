@@ -2,7 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { PaperEngine } = require('../src/paperTrading/engine');
 const { PaperStorage } = require('../src/paperTrading/storage');
-const { executionInterface, liveRequestGuard } = require('../src/modules/execution/interface');
+const { executionInterface } = require('../src/common/execution/interface');
+const { liveRequestGuard }=require('../src/liveTrading/middleware/liveRequestGuard');
 const c = { symboltoken:'123', tradingsymbol:'SENSEX_TEST', exchange:'BFO', lotSize:20, tickSize:0.05 };
 function fixture(patch={}) {
  let time=100000, sequence=0, disk;

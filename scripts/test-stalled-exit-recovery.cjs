@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { createCloseExecutor } = require('../src/modules/trading/closeExecution');
+const { createCloseExecutor } = require('../src/liveTrading/trading/closeExecution');
 function fixture(exchange = 'BFO') {
   let clock = 10000;
   const trade = { orderid: 'entry', symboltoken: '123', tradingsymbol: 'SENSEX_TEST', exchange,

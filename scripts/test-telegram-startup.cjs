@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { acquireLease } = require('../src/plugins/telegramSignals/pluginLease');
-const { gateway, markUnavailable } = require('../src/plugins/telegramSignals/pluginGateway');
-const { SignalStore } = require('../src/plugins/telegramSignals/signalStore');
+const { acquireLease } = require('../src/common/telegram/pluginLease');
+const { gateway, markUnavailable } = require('../src/liveTrading/telegram/pluginGateway');
+const { SignalStore } = require('../src/liveTrading/telegram/signalStore');
 function busy() { return Object.assign(new Error('another process'),{code:'TELEGRAM_LEASE_BUSY'}); }
 test('replacement process waits for the previous lease rather than abandoning plugin startup',async()=>{
  let now=0,attempts=0;const waits=[];
@@ -27,7 +27,7 @@ test('plugin paths stay authenticated and return a clear 503 during startup or f
  }finally{if(old===undefined)delete process.env.FRONTEND_API_AUTH_KEY;else process.env.FRONTEND_API_AUTH_KEY=old;}
 });
 test('full plugin initialization survives an expiring lease, mounts all routes once and releases ownership on shutdown',async()=>{
- const plugin=require('../src/plugins/telegramSignals');const store=new SignalStore(':memory:');
+ const plugin=require('../src/integrations/telegram.js');const store=new SignalStore(':memory:');
  store.db.prepare('INSERT INTO lease VALUES(1,?,?)').run('departed-process',Date.now()+100);
  const mounts=[];const app={locals:{},use:(path,router)=>mounts.push({path,router})};
  const io=new EventEmitter();io.sockets={sockets:new Map()};io.to=()=>({emit:()=>{}});
@@ -39,7 +39,7 @@ test('full plugin initialization survives an expiring lease, mounts all routes o
  await instance.shutdown();assert.equal(app.locals.telegramSignals.ready,false);assert.equal(store.db.prepare('SELECT * FROM lease').get(),undefined);store.db.close();
 });
 test('clients connected during delayed startup can synchronize without reconnecting and listeners are removed on shutdown',()=>{
- const {bindSocket}=require('../src/plugins/telegramSignals/signalSocket');
+ const {bindSocket}=require('../src/liveTrading/telegram/signalSocket');
  const previous=process.env.FRONTEND_API_AUTH_KEY;process.env.FRONTEND_API_AUTH_KEY='test-only';
  try{
   const io=new EventEmitter(),client=new EventEmitter();client.handshake={auth:{apiKey:'test-only'}};client.rooms=new Set();client.join=r=>client.rooms.add(r);client.leave=r=>client.rooms.delete(r);

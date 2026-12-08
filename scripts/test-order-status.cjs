@@ -16,8 +16,8 @@ function load(file, mocks) {
 
 (async () => {
   const feedEmitter = new EventEmitter();
-  const store = load('src/data/trades.js', {
-    '../services/angelFeed': { subscribeTokens() {} },
+  const store = load('src/liveTrading/data/trades.js', {
+    '../../common/services/angelFeed': { subscribeTokens() {} },
     fs: { writeFileSync() {} },
   });
   store.addTrade({ symboltoken: '123', tradingsymbol: 'TEST', transactiontype: 'BUY', orderid: 'entry1' });
@@ -30,19 +30,19 @@ function load(file, mocks) {
   assert.equal(store.getTrades()[0].trade_status, 'pending', 'order ID must select the right trade');
 
   const closes = [];
-  const manager = load('src/tradeManager.js', {
-    './services/angelFeed': { feedEmitter }, './data/trades': store,
+  const manager = load('src/liveTrading/tradeManager.js', {
+    '../common/services/angelFeed': { feedEmitter }, './data/trades': store,
     './functions': { closeTrade(token) { closes.push(token); } },
     './services/searchCooldown': { startSearchCooldown() {} },
   });
   manager.initTradeManager();
   let calls = 0;
-  const reconciliation = load('src/services/orderReconciliation.js', {
-    '../controllers/authorizationController': { getSmartApi: () => ({ async getOrderBook() {
+  const reconciliation = load('src/liveTrading/services/orderReconciliation.js', {
+    '../../common/controllers/authorizationController': { getSmartApi: () => ({ async getOrderBook() {
       calls++;
       return { status: true, data: [{ orderid: 'entry1', symboltoken: '123', transactiontype: 'BUY', orderstatus: 'complete', averageprice: 100, quantity: 3 }] };
     } }) },
-    '../data/trades': store, './angelFeed': { feedEmitter },
+    '../data/trades': store, '../../common/services/angelFeed': { feedEmitter },
   });
   await Promise.all([reconciliation.reconcileOrders(), reconciliation.reconcileOrders()]);
   assert.equal(calls, 1, 'concurrent requests must share the broker fetch');

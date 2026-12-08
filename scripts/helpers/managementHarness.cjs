@@ -24,7 +24,7 @@ module.exports = function managementHarness(exchange = 'BFO') {
   }
   const feedEmitter = new EventEmitter(), submissions = [], cancellations = [], book = [];
   const feed = { feedEmitter, getFeedStatus: () => ({ isFeedConnected: true }), subscribeTokens() {}, unsubscribeTokens() {} };
-  const store = load('src/data/trades.js', { '../services/angelFeed': feed, fs: { writeFileSync() {}, renameSync() {} } });
+  const store = load('src/liveTrading/data/trades.js', { '../../common/services/angelFeed': feed, fs: { writeFileSync() {}, renameSync() {} } });
   const api = {
     async getPosition() { return { status: true, data: [{ symboltoken: '123', exchange, producttype: 'INTRADAY', netqty: '100' }] }; },
     async getOrderBook() { return { status: true, data: book }; },
@@ -41,13 +41,13 @@ module.exports = function managementHarness(exchange = 'BFO') {
       return { status: true };
     },
   };
-  const execution = load('src/functions.js', {
-    './services/sellQuantity': require('../../src/services/sellQuantity'),
-    './controllers/authorizationController': { getSmartApi: () => api },
-    './data/trades': store, './services/angelFeed': feed,
+  const execution = load('src/liveTrading/functions.js', {
+    './services/sellQuantity': require('../../src/liveTrading/services/sellQuantity'),
+    '../common/controllers/authorizationController': { getSmartApi: () => api },
+    './data/trades': store, '../common/services/angelFeed': feed,
   });
-  load('src/tradeManager.js', {
-    './services/angelFeed': feed, './data/trades': store, './functions': execution,
+  load('src/liveTrading/tradeManager.js', {
+    '../common/services/angelFeed': feed, './data/trades': store, './functions': execution,
     './services/searchCooldown': { startSearchCooldown() {} },
   }).initTradeManager();
   let io;
@@ -57,8 +57,8 @@ module.exports = function managementHarness(exchange = 'BFO') {
     sockets = { adapter: { rooms: new Map() } };
     to() { return { emit() {} }; }
   }
-  load('src/services/socketServer.js', {
-    'socket.io': { Server }, '../services/angelFeed': feed, '../data/trades': store, '../functions': execution,
+  load('src/liveTrading/services/socketServer.js', {
+    '../../common/services/socketTransport': { createSocketTransport:()=>new Server() }, '../../common/services/angelFeed': feed, '../data/trades': store, '../functions': execution,
   }).initSocketServer({});
   const handlers = {};
   const socket = { id: 'offline-test', on(name, fn) { handlers[name] = fn; }, emit() {}, join() {}, leave() {} };

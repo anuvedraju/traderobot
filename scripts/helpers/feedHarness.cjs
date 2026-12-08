@@ -55,10 +55,10 @@ module.exports = function feedHarness() {
     });
     return module.exports;
   }
-  const transport = load('src/modules/realtime/reconnectingSocket.js');
-  const feed = load('src/services/angelFeed.js', {
-    '../modules/realtime/reconnectingSocket': transport,
-    '../modules/realtime/marketProtocol': require('../../src/modules/realtime/marketProtocol'),
+  const transport = load('src/common/realtime/reconnectingSocket.js');
+  const feed = load('src/common/services/angelFeed.js', {
+    '../realtime/reconnectingSocket': transport,
+    '../realtime/marketProtocol': require('../../src/common/realtime/marketProtocol'),
     ws: Socket, dotenv: { config() {} },
   });
   return { feed, sockets, advance, timers, Socket, transport, load };

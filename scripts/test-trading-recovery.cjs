@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { createTradingRecovery } = require('../src/services/tradingRecovery');
+const { createTradingRecovery } = require('../src/liveTrading/services/tradingRecovery');
 const silent = { log() {}, warn() {}, error() {} };
 const entry = fields => ({ orderid: 'entry', symboltoken: '123', tradingsymbol: 'TEST', exchange: 'NFO', producttype: 'INTRADAY',
   transactiontype: 'BUY', trade_status: 'running', buy_price: 200, quantity: 10, highest_profit: 300,

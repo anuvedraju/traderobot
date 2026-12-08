@@ -15,16 +15,16 @@ function load(file, mocks) {
 }
 function setup(api) {
   const feedEmitter = new EventEmitter(), closes = [];
-  const store = load('src/data/trades.js', {
-    '../services/angelFeed': { subscribeTokens() {} }, fs: { writeFileSync() {}, renameSync() {} },
+  const store = load('src/liveTrading/data/trades.js', {
+    '../../common/services/angelFeed': { subscribeTokens() {} }, fs: { writeFileSync() {}, renameSync() {} },
   });
-  const execution = api ? load('src/functions.js', {
-    './services/sellQuantity': require('../src/services/sellQuantity'),
-    './controllers/authorizationController': { getSmartApi: () => api },
-    './data/trades': store, './services/angelFeed': { feedEmitter },
+  const execution = api ? load('src/liveTrading/functions.js', {
+    './services/sellQuantity': require('../src/liveTrading/services/sellQuantity'),
+    '../common/controllers/authorizationController': { getSmartApi: () => api },
+    './data/trades': store, '../common/services/angelFeed': { feedEmitter },
   }) : { closeTrade(id) { closes.push(id); } };
-  load('src/tradeManager.js', {
-    './services/angelFeed': { feedEmitter }, './data/trades': store,
+  load('src/liveTrading/tradeManager.js', {
+    '../common/services/angelFeed': { feedEmitter }, './data/trades': store,
     './functions': execution,
     './services/searchCooldown': { startSearchCooldown() {} },
   }).initTradeManager();
@@ -37,9 +37,9 @@ const payload = { tradingsymbol: 'SENSEX_TEST', symboltoken: '123', exchange: 'B
 (async () => {
   // The feed can win the race against the submission response.
   let s = setup();
-  const controller = load('src/controllers/orderController.js', {
+  const controller = load('src/liveTrading/controllers/orderController.js', {
     '../services/sellQuantity': {}, '../data/trades': s.store,
-    './authorizationController': { getSmartApi: () => ({ async placeOrder() {
+    '../../common/controllers/authorizationController': { getSmartApi: () => ({ async placeOrder() {
       s.feedEmitter.emit('orderUpdate', { ...payload, orderid: 'entry', status: 'complete', averageprice: 101 });
       return { status: true, data: { orderid: 'entry' } };
     } }) },

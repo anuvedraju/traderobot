@@ -1,10 +1,10 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {SignalStore}=require('../src/plugins/telegramSignals/signalStore');
-const {SignalManager}=require('../src/plugins/telegramSignals/signalManager');
-const {parseSignal}=require('../src/plugins/telegramSignals/signalParser');
-const {validateSettings}=require('../src/plugins/telegramSignals/signalValidator');
-const {InstrumentResolver}=require('../src/plugins/telegramSignals/instrumentResolver');
+const {SignalStore}=require('../src/liveTrading/telegram/signalStore');
+const {SignalManager}=require('../src/liveTrading/telegram/signalManager');
+const {parseSignal}=require('../src/common/telegram/signalParser');
+const {validateSettings}=require('../src/liveTrading/telegram/signalValidator');
+const {InstrumentResolver}=require('../src/common/telegram/instrumentResolver');
 const samples=[
  'Buy nifty 25150 pe above  168\n\n\nSl 152',
  'Buy banknifty 59800 pe above  303\n\nSl 273\nTarget 323/350',

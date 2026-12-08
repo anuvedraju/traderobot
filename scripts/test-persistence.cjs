@@ -9,7 +9,7 @@ const target = path.resolve('src/data/trades.json');
 files.set(target, 'previous valid snapshot');
 const moduleUnderTest = { exports: {} };
 const mocks = {
-  '../services/angelFeed': { subscribeTokens() {} },
+  '../../common/services/angelFeed': { subscribeTokens() {} },
   fs: {
     writeFileSync(file, contents) { files.set(file, contents); },
     renameSync(from, to) {
@@ -18,8 +18,8 @@ const mocks = {
     },
   },
 };
-vm.runInNewContext(fs.readFileSync('src/data/trades.js', 'utf8'), {
-  module: moduleUnderTest, exports: moduleUnderTest.exports, __dirname: path.dirname(target),
+vm.runInNewContext(fs.readFileSync('src/liveTrading/data/trades.js', 'utf8'), {
+  module: moduleUnderTest, exports: moduleUnderTest.exports, __dirname: path.resolve('src/liveTrading/data'),
   require: name => mocks[name] || require(name),
   console: { log() {}, warn() {}, error(...args) { errors.push(args); } },
   setTimeout(callback, delay) { const id = ++nextId; timers.set(id, { callback, at: now + delay }); return id; },

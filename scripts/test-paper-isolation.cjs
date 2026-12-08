@@ -2,11 +2,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const {EventEmitter}=require('node:events');const {PaperRuntime}=require('../src/paperTrading/runtime');
 function load(file,mocks){const module={exports:{}};vm.runInNewContext(fs.readFileSync(file,'utf8'),{module,exports:module.exports,__dirname:path.dirname(path.resolve(file)),require:name=>mocks[name]||require('./helpers/refactorModules.cjs').resolve(name)||require(name),setTimeout:()=>1,clearTimeout(){},console:{log(){},warn(){},error(message){throw new Error(message)}}});return module.exports}
 const feedEmitter=new EventEmitter();let brokerMutations=0,disk;
-const store=load('src/data/trades.js',{'../services/angelFeed':{subscribeTokens(){}},fs:{writeFileSync(){},renameSync(){}}});
+const store=load('src/liveTrading/data/trades.js',{'../../common/services/angelFeed':{subscribeTokens(){}},fs:{writeFileSync(){},renameSync(){}}});
 const api={async placeOrder(){brokerMutations++;return {status:true,data:{orderid:'live-entry'}}}};
-const controller=load('src/controllers/orderController.js',{'../services/sellQuantity':{},'../data/trades':store,'./authorizationController':{getSmartApi:()=>api}});
+const controller=load('src/liveTrading/controllers/orderController.js',{'../services/sellQuantity':{},'../data/trades':store,'../../common/controllers/authorizationController':{getSmartApi:()=>api}});
 const liveCloses=[];
-load('src/tradeManager.js',{'./services/angelFeed':{feedEmitter},'./data/trades':store,'./functions':{closeTrade:id=>liveCloses.push(id)},'./services/searchCooldown':{startSearchCooldown(){}}}).initTradeManager();
+load('src/liveTrading/tradeManager.js',{'../common/services/angelFeed':{feedEmitter},'./data/trades':store,'./functions':{closeTrade:id=>liveCloses.push(id)},'./services/searchCooldown':{startSearchCooldown(){}}}).initTradeManager();
 const c={exchange:'BFO',symboltoken:'123',tradingsymbol:'SENSEX_TEST',lotSize:20,tickSize:0.05,expiry:'2099-12-31'};
 const r=new PaperRuntime({feed:{feedEmitter,getFeedStatus:()=>({isFeedConnected:true,isSessionActive:true}),subscribeTokens(){}},storage:{read:()=>disk,write:s=>{disk=structuredClone(s)}},loadMaster:async()=>[],resolver:{resolve:async()=>c}});
 let sequence=0;

@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
-const {automationSettings}=require('../src/modules/automation/settings');
-const {decideEntry}=require('../src/modules/automation/entryDecision');
-const {SignalStore}=require('../src/plugins/telegramSignals/signalStore');
+const {automationSettings}=require('../src/common/automation/settings');
+const {decideEntry}=require('../src/common/automation/entryDecision');
+const {SignalStore}=require('../src/liveTrading/telegram/signalStore');
 const store=new SignalStore(':memory:');
 try{
  store.saveSettings({...store.settings(),maxLateEntryPoints:4,niftyMaxLateEntryPoints:undefined,bankniftyMaxLateEntryPoints:undefined,sensexMaxLateEntryPoints:undefined});

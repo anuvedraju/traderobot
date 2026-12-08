@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {SignalStore}=require('../src/plugins/telegramSignals/signalStore');
-const {ProposalPush}=require('../src/plugins/telegramSignals/pushNotifications');
+const {SignalStore}=require('../src/liveTrading/telegram/signalStore');
+const {ProposalPush}=require('../src/liveTrading/telegram/pushNotifications');
 const token='ExpoPushToken[test-device]';
 test('push queue persists, deduplicates, retries, checks receipts and removes uninstalled devices',async()=>{
  const store=new SignalStore(':memory:');

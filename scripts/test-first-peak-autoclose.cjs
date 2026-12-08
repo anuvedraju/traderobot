@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
-const { createPositionStrategy } = require('../src/modules/trading/positionStrategy');
-const { createTradeActionHandler } = require('../src/modules/trading/tradeActions');
+const { createPositionStrategy } = require('../src/common/trading/positionStrategy');
+const { createTradeActionHandler } = require('../src/liveTrading/trading/tradeActions');
 const logger = { log() {}, warn() {}, error(message) { throw new Error(message); } };
 
 (async () => {

@@ -5,14 +5,14 @@ h.feedEmitter.on('entryIntent', value => { intent = value; });
 const manager = { store: {}, closed: false };
 const mocks = {
   './automatedTrading': { AutomatedTrading: class { constructor(options) { Object.assign(this, options); } } },
-  '../../controllers/authorizationController': { getSmartApi() {} },
-  '../../services/angelFeed': { feedEmitter: h.feedEmitter, getFeedStatus: () => ({}) },
-  '../../plugins/telegramSignals/proposalQuote': {},
-  '../../controllers/orderController': { placeOrder: async (req, res) => { req.executionContext.beforeSubmit(); res.status(200).json({ success: true }); } },
-  '../../data/trades': h.store,
+  '../../common/controllers/authorizationController': { getSmartApi() {} },
+  '../../common/services/angelFeed': { feedEmitter: h.feedEmitter, getFeedStatus: () => ({}) },
+  '../telegram/proposalQuote': {},
+  '../controllers/orderController': { placeOrder: async (req, res) => { req.executionContext.beforeSubmit(); res.status(200).json({ success: true }); } },
+  '../data/trades': h.store,
 };
 const moduleStub = { exports: {} };
-vm.runInNewContext(fs.readFileSync('src/modules/automation/runtime.js', 'utf8'), {
+vm.runInNewContext(fs.readFileSync('src/liveTrading/automation/runtime.js', 'utf8'), {
   module: moduleStub, exports: moduleStub.exports, require: name => { assert.ok(name in mocks, name); return mocks[name]; },
 });
 const runtime = moduleStub.exports.createAutomation(manager);

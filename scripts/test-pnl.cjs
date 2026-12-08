@@ -3,8 +3,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const moduleUnderTest = { exports: {} };
-const mocks = { '../services/angelFeed': { subscribeTokens() {} }, fs: { writeFileSync() {}, renameSync() {} } };
-vm.runInNewContext(fs.readFileSync('src/data/trades.js', 'utf8'), {
+const mocks = { '../../common/services/angelFeed': { subscribeTokens() {} }, fs: { writeFileSync() {}, renameSync() {} } };
+vm.runInNewContext(fs.readFileSync('src/liveTrading/data/trades.js', 'utf8'), {
   module: moduleUnderTest, exports: moduleUnderTest.exports, __dirname: path.resolve('src/data'),
   require: name => mocks[name] || require(name),
   console: { log() {}, warn() {}, error(message) { throw new Error(message); } },

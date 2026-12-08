@@ -5,6 +5,8 @@ function load(file, mocks, globals = {}) {
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
     module, exports: module.exports, require(name) {
+      if(name.endsWith("/middleware/liveRequestGuard"))return require("../src/liveTrading/middleware/liveRequestGuard");
+      if(name.endsWith("/execution/interface"))return require("../src/common/execution/interface");
       assert.ok(Object.hasOwn(mocks, name), `Unmocked dependency: ${name}`); return mocks[name];
     }, console: { log() {}, error() {} }, ...globals,
   });
@@ -31,10 +33,10 @@ function response() {
     async getOrderBook() { return { data: broker }; },
     async placeOrder(params) { submissions.push(params); return brokerResponse; },
   };
-  const controller = load('src/controllers/orderController.js', {
+  const controller = load('src/liveTrading/controllers/orderController.js', {
     '../services/sellQuantity': { async prepareSell(_, params) { return { ...params, quantity: 2 }; } },
     '../data/trades': { getTrades: () => local, addTrade: trade => added.push(trade) },
-    './authorizationController': { getSmartApi: () => api },
+    '../../common/controllers/authorizationController': { getSmartApi: () => api },
   });
   let res = response(); await controller.getAllOrders({}, res);
   assert.equal(res.code, 200); assert.equal(res.body.count, 5);
@@ -83,7 +85,7 @@ function response() {
   const routes = [];
   const router = Object.fromEntries(['get', 'post', 'delete'].map(method => [method, (path) => routes.push(`${method.toUpperCase()} ${path}`)]));
   router.use = () => {};
-  load('src/routes/orderRoutes.js', { '../modules/execution/interface': require('../src/modules/execution/interface'), express: { Router: () => router }, '../controllers/orderController': controller });
+  load('src/liveTrading/routes/orderRoutes.js', { '../modules/execution/interface': require('../src/common/execution/interface'), express: { Router: () => router }, '../controllers/orderController': controller });
   assert.deepEqual(routes, ['POST /place', 'POST /modify', 'POST /cancel', 'POST /sellmarket', 'GET /book']);
   for (const [file, dependency, handlers] of [
     ['tradesRoutes', 'tradesController', { getTradeBookData() {}, deleteClosedTrades() {} }],
@@ -91,14 +93,14 @@ function response() {
     ['searchRoutes', 'searchController', { searchSymbol() {} }],
     ['authorizationRoutes', 'authorizationController', { getFrontendAuthConfig() {}, loginSmartAPI() {} }],
   ]) {
-    load(`src/routes/${file}.js`, {
-      express: { Router: () => router }, [`../controllers/${dependency}`]: handlers,
+    load(`src/${file==='authorizationRoutes'?'common':'liveTrading'}/routes/${file}.js`, {
+      express: { Router: () => router }, [`../controllers/${dependency}`]: handlers, [`../../common/controllers/${dependency}`]: handlers,
       '../middleware/requireFrontendApiKey': { requireFrontendApiKey() {} },
     });
   }
   assert.deepEqual(routes.slice(5), ['GET /gettrades', 'DELETE /closed/:symboltoken', 'GET /', 'GET /:query', 'GET /config', 'POST /login']);
   const env = {};
-  const { requireFrontendApiKey } = load('src/middleware/requireFrontendApiKey.js', {}, { process: { env } });
+  const { requireFrontendApiKey } = load('src/common/middleware/requireFrontendApiKey.js', {}, { process: { env } });
   let permitted = 0;
   const check = headers => {
     const res = response();

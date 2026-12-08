@@ -8,7 +8,7 @@ const telegram = require('telegram');
 const bigInt = require('big-integer');
 const { NewMessage } = require('telegram/events');
 const { EditedMessage } = require('telegram/events/EditedMessage');
-const { TelegramListener } = require('../src/plugins/telegramSignals/telegramListenerRuntime');
+const { TelegramListener } = require('../src/common/telegram/telegramListenerRuntime');
 const channelId = '-1001234567890';
 async function fixture(run, { failResolution = false } = {}) {
  const directory = fs.mkdtempSync(path.join(os.tmpdir(),'telegram-listener-'));

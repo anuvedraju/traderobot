@@ -9,12 +9,12 @@ function setup(placeOrder) {
     async cancelOrder(params) { calls.push({ cancel: params }); return { status: true }; } };
   const mocks = {
     './services/sellQuantity': { async prepareSell(_, params) { return params; } },
-    './controllers/authorizationController': { getSmartApi: () => api },
+    '../common/controllers/authorizationController': { getSmartApi: () => api },
     './data/trades': { getTrades: () => [trade], updateTrade(_, updates) { Object.assign(trade, updates); } },
-    './services/angelFeed': { feedEmitter: { emit() {} } },
+    '../common/services/angelFeed': { feedEmitter: { emit() {} } },
   };
   const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync('src/functions.js', 'utf8'), {
+  vm.runInNewContext(fs.readFileSync('src/liveTrading/functions.js', 'utf8'), {
     module, exports: module.exports, require: name => mocks[name] || require('./helpers/refactorModules.cjs').resolve(name) || require(name),
     console: { log(...args) { logs.push(args); }, warn() {}, error() {} },
   });

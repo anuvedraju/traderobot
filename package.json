@@ -4,7 +4,9 @@
   "main": "index.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node scripts/run-tests.cjs"
+    "test": "node scripts/run-tests.cjs",
+    "pretest": "node scripts/check-boundaries.cjs",
+    "test:boundaries": "node scripts/check-boundaries.cjs"
   },
   "keywords": [],
   "author": "",

@@ -20,8 +20,8 @@ function routes() {
   };
   router.get('/state', route((_,r) => r.engine.snapshot()));
   router.get('/contracts', route(async req => {
-    const { loadScripMaster } = require('../controllers/searchController');
-    const { expiryDate, today } = require('../plugins/telegramSignals/instrumentResolver');
+    const { loadScripMaster } = require('../common/controllers/searchController');
+    const { expiryDate, today } = require('../common/telegram/instrumentResolver');
     const words = String(req.query.q || '').toUpperCase().trim().split(/\s+/).filter(Boolean);
     if (!words.length) return [];
     return (await loadScripMaster()).filter(c => ['NFO','BFO'].includes(c.exch_seg) && c.instrumenttype === 'OPTIDX' && expiryDate(c.expiry) >= today() && words.every(w => `${c.symbol} ${c.name} ${c.expiry}`.includes(w))).slice(0,30).map(c => ({ exchange:c.exch_seg,symboltoken:String(c.token),tradingsymbol:c.symbol,lotSize:Number(c.lotsize),name:c.tradingsymbol || `${c.name} ${Number(c.strike)/100} ${c.symbol.slice(-2)}`,underlying:c.name,strike:Number(c.strike)/100,optionType:c.symbol.match(/(CE|PE)$/)?.[1] || '',expiry:expiryDate(c.expiry) }));

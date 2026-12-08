@@ -3,15 +3,15 @@ const http = require("http");
 const dotenv = require("dotenv");
 
 const app = require("./src/app");
-const { initTradeManager } = require("./src/tradeManager");
+const { initTradeManager } = require("./src/liveTrading/tradeManager");
 const {
   initAngelFeed,
   subscribeTokens,
   feedEmitter,
-} = require("./src/services/angelFeed");
-const { initSocketServer } = require("./src/services/socketServer");
-const { autoLogin } = require("./src/controllers/authorizationController");
-const { startOrderReconciliation } = require("./src/services/orderReconciliation");
+} = require("./src/common/services/angelFeed");
+const { initSocketServer } = require("./src/liveTrading/services/socketServer");
+const { autoLogin } = require("./src/common/controllers/authorizationController");
+const { startOrderReconciliation } = require("./src/liveTrading/services/orderReconciliation");
 
 dotenv.config();
 
@@ -42,11 +42,11 @@ async function startServer() {
     // Telegram startup may wait for a crashed process's lease to expire.
     // It must not delay broker login or existing position management.
     const telegramUnavailable = error => {
-      try { require("./src/plugins/telegramSignals/pluginGateway").markUnavailable(app, error); } catch (_) {}
+      try { require("./src/liveTrading/telegram/pluginGateway").markUnavailable(app, error); } catch (_) {}
       console.error("Telegram Signals unavailable; existing trading remains active");
     };
     try {
-      const telegramPlugin = require("./src/plugins/telegramSignals");
+      const telegramPlugin = require("./src/integrations/telegram.js");
       Promise.resolve(telegramPlugin.initialize({ app, io })).catch(telegramUnavailable);
     } catch (error) { telegramUnavailable(error); }
 
@@ -59,7 +59,7 @@ async function startServer() {
 
     // 3️⃣ Initialize WebSockets (Tick + Order Feed)
     initTradeManager();
-    await require("./src/services/tradingRecovery").recover();
+    await require("./src/liveTrading/services/tradingRecovery").recover();
     await initAngelFeed({ jwtToken, feedToken, refreshSession: autoLogin });
     console.log("✅ Angel One Feeds Active");
 

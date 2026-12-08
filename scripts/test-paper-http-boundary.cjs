@@ -14,7 +14,7 @@ const response=()=>({status(n){this.code=n;return this},json(body){this.body=bod
   middleware[0]({method,body:{execution_mode:bodyMode},get:()=>header},res,()=>{allowed=true});
   assert.equal(allowed,(bodyMode??header)==='PAPER'&&(header==null||header==='PAPER'));
  }
- const {liveRequestGuard}=require('../src/modules/execution/interface');
+ const {liveRequestGuard}=require('../src/liveTrading/middleware/liveRequestGuard');
  for(const bodyMode of [undefined,'LIVE','PAPER']) for(const header of [undefined,'LIVE','PAPER']) {
   let allowed=false;const res=response();
   liveRequestGuard({body:{execution_mode:bodyMode},get:()=>header},res,()=>{allowed=true});
@@ -24,10 +24,10 @@ const response=()=>({status(n){this.code=n;return this},json(body){this.body=bod
   let allowed=false;liveRequestGuard({body:{[field]:'PAPER-test'},get:()=> 'LIVE'},response(),()=>{allowed=true});assert.equal(allowed,false);
  }
  for(const file of ['orderRoutes','tradesRoutes','positionRoutes']) {
-  const liveRouter=require(`../src/routes/${file}`);
+  const liveRouter=require(`../src/liveTrading/routes/${file}`);
   assert.ok(liveRouter.stack.some(layer=>layer.handle===liveRequestGuard),`${file} must guard reads and writes`);
  }
- const signalRouter=require('../src/plugins/telegramSignals/signalRoutes').createRoutes({});
+ const signalRouter=require('../src/liveTrading/telegram/signalRoutes').createRoutes({});
  assert.ok(signalRouter.stack.some(layer=>layer.handle===liveRequestGuard),'live settings/signals require mode guard');
  const paths=['orders','orders/:id/modify','orders/:id/cancel','positions/:id/close','positions/:id/risk','settings','reset','signals/:id/execute'];
  for(const p of paths){const req={method:'POST',body:{execution_mode:'PAPER'},params:{id:'PAPER-test'}};middleware[0](req,response(),()=>{});await handlers[`POST /${p}`](req,response())}

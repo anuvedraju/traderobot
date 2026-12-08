@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { prepareSell } = require('../src/services/sellQuantity');
+const { prepareSell } = require('../src/liveTrading/services/sellQuantity');
 (async () => {
   const params = { symboltoken: '123', exchange: 'NFO', producttype: 'INTRADAY', quantity: 150 };
   let positions = [{ ...params, netqty: '75' }];

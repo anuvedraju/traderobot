@@ -1,8 +1,8 @@
 const path = require('node:path');
 const { PaperStorage } = require('./storage');
 const { PaperEngine, active } = require('./engine');
-const { buildOrderProposal, sameContract } = require('../plugins/telegramSignals/orderProposal');
-const { decideEntry } = require('../modules/automation/entryDecision');
+const { buildOrderProposal, sameContract } = require('../common/telegram/orderProposal');
+const { decideEntry } = require('../common/automation/entryDecision');
 let singleton;
 class PaperRuntime {
   constructor({ feed, loadMaster, resolver, storage, emit = () => {} }) {
@@ -51,7 +51,7 @@ class PaperRuntime {
     }
   }
   async contract(exchange, token) {
-    const { expiryDate, today } = require('../plugins/telegramSignals/instrumentResolver');
+    const { expiryDate, today } = require('../common/telegram/instrumentResolver');
     const rows = (await this.loadMaster()).filter(r => r.exch_seg === exchange && String(r.token) === String(token) && r.instrumenttype === 'OPTIDX' && expiryDate(r.expiry) >= today());
     if (rows.length !== 1) throw new Error('Exact unexpired option contract required');
     const r = rows[0]; const c = { exchange, symboltoken: String(r.token), tradingsymbol: r.symbol, lotSize: Number(r.lotsize), tickSize: Number(r.tick_size) / 100, expiry: expiryDate(r.expiry) };
@@ -180,9 +180,9 @@ class PaperRuntime {
 }
 function getRuntime() {
   if (!singleton) {
-    const { loadScripMaster } = require('../controllers/searchController');
-    const { InstrumentResolver } = require('../plugins/telegramSignals/instrumentResolver');
-    singleton = new PaperRuntime({ feed: require('../services/angelFeed'), loadMaster: loadScripMaster,
+    const { loadScripMaster } = require('../common/controllers/searchController');
+    const { InstrumentResolver } = require('../common/telegram/instrumentResolver');
+    singleton = new PaperRuntime({ feed: require('../common/services/angelFeed'), loadMaster: loadScripMaster,
       resolver: new InstrumentResolver(), storage: new PaperStorage(path.join(__dirname,'../../var/paperTrading/state.json')) });
     process.once('exit', () => singleton?.close());
   }

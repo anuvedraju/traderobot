@@ -2,14 +2,14 @@
 const express = require("express");
 const cors = require("cors");
 
-const authRoutes = require("./routes/authorizationRoutes");
-const orderRoutes = require("./routes/orderRoutes");
-const searchRoutes = require("./routes/searchRoutes");
-const positionRoutes = require("./routes/positionRoutes");
-const tradesRoutes = require("./routes/tradesRoutes");
+const authRoutes = require("./common/routes/authorizationRoutes");
+const orderRoutes = require("./liveTrading/routes/orderRoutes");
+const searchRoutes = require("./liveTrading/routes/searchRoutes");
+const positionRoutes = require("./liveTrading/routes/positionRoutes");
+const tradesRoutes = require("./liveTrading/routes/tradesRoutes");
 const {
   requireFrontendApiKey,
-} = require("./middleware/requireFrontendApiKey");
+} = require("./common/middleware/requireFrontendApiKey");
 
 const app = express();
 
@@ -28,7 +28,7 @@ app.use("/api/positions", requireFrontendApiKey, positionRoutes);
 
 // Keep authenticated Telegram routes visible while its optional runtime starts or fails.
 try {
-  app.use("/api/plugins/telegram", require("./plugins/telegramSignals/pluginGateway").gateway(app));
+  app.use("/api/plugins/telegram", require("./liveTrading/telegram/pluginGateway").gateway(app));
 } catch (_) {
   app.use("/api/plugins/telegram", requireFrontendApiKey, (req, res) =>
     res.status(503).json({ error: "Telegram Signals unavailable; check plugin installation." }));

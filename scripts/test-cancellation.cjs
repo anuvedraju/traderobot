@@ -12,8 +12,8 @@ function load(file, mocks) {
   const tradeEmitter = new EventEmitter();
   const trade = { symboltoken: '123', trade_status: 'running', currentOrder: [{ orderid: 'exit1', status: 'open' }] };
   let update;
-  const manager = load('src/tradeManager.js', {
-    './services/angelFeed': { feedEmitter },
+  const manager = load('src/liveTrading/tradeManager.js', {
+    '../common/services/angelFeed': { feedEmitter },
     './services/searchCooldown': { startSearchCooldown() {} },
     './data/trades': { getTrades: () => [trade], getActiveTrades: () => [trade], updateTrade: (_, data) => { update = data; } },
     './functions': { closeTrade() {} },
@@ -28,9 +28,9 @@ function load(file, mocks) {
   class Server extends EventEmitter {
     sockets = { adapter: { rooms: new Map() } };
     emit(event, payload) { emitted.push([event, payload]); return true; } }
-  const { initSocketServer } = load('src/services/socketServer.js', {
-    'socket.io': { Server },
-    '../services/angelFeed': { feedEmitter: new EventEmitter(), subscribeTokens(token) { subscriptions.push(["subscribe", token]); }, unsubscribeTokens(token) { subscriptions.push(["unsubscribe", token]); } },
+  const { initSocketServer } = load('src/liveTrading/services/socketServer.js', {
+    '../../common/services/socketTransport': { createSocketTransport:()=>new Server() },
+    '../../common/services/angelFeed': { feedEmitter: new EventEmitter(), subscribeTokens(token) { subscriptions.push(["subscribe", token]); }, unsubscribeTokens(token) { subscriptions.push(["unsubscribe", token]); } },
     '../data/trades': { tradeEmitter, getTrades: () => liveTrades },
     '../functions': {},
   });

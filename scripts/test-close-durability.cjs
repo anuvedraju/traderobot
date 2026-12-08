@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { createCloseExecutor } = require('../src/modules/trading/closeExecution');
+const { createCloseExecutor } = require('../src/liveTrading/trading/closeExecution');
 function fixture(failFlush) {
   const order = [];
   const trade = { orderid: 'entry', symboltoken: '123', tradingsymbol: 'TEST', quantity: 10, trade_status: 'running' };

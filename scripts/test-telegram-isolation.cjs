@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { fork } = require('node:child_process');
 const { EventEmitter } = require('node:events');
-const { TelegramWorkerClient } = require('../src/plugins/telegramSignals/telegramWorkerClient');
+const { TelegramWorkerClient } = require('../src/common/telegram/telegramWorkerClient');
 const fixture = path.join(__dirname,'fixtures/telegram-worker-fault.cjs');
 function spawn(_file,args,options){return fork(fixture,args,options);}
 for(const method of ['crash','reject'])test(`Telegram child ${method} leaves parent trading events operational`,async()=>{
@@ -18,7 +18,7 @@ for(const method of ['crash','reject'])test(`Telegram child ${method} leaves par
  }finally{await worker.close();}
 });
 test('listener reports a child failure as Error and can be disabled independently',async()=>{
- const {TelegramListener}=require('../src/plugins/telegramSignals/telegramClient');let worker;
+ const {TelegramListener}=require('../src/common/telegram/telegramClient');let worker;
  class Worker extends TelegramWorkerClient {constructor(kind,credentials,options){super(kind,credentials,{...options,spawn});worker=this;}}
  const listener=new TelegramListener({Worker});const statuses=[];
  try{
@@ -48,22 +48,22 @@ test('synchronous optional plugin load failure does not interrupt broker startup
  const emitter=new EventEmitter(),app={locals:{}};
  const mocks={
   http:{createServer:()=>server},dotenv:{config:()=>{}},'./src/app':app,
-  './src/tradeManager':{initTradeManager:()=>{managerStarted=true;}},
-  './src/services/angelFeed':{initAngelFeed:async()=>{feedStarted=true;},subscribeTokens:()=>{},feedEmitter:emitter},
-  './src/services/socketServer':{initSocketServer:()=>io},
-  './src/controllers/authorizationController':{autoLogin:async()=>{brokerStarted=true;return {data:{jwtToken:'mock',feedToken:'mock'}};}},
-  './src/services/orderReconciliation':{startOrderReconciliation:()=>{}},
-  './src/services/tradingRecovery':{recover:async()=>({ready:true})},
-  './src/plugins/telegramSignals/pluginGateway':{markUnavailable:()=>{}},
+  './src/liveTrading/tradeManager':{initTradeManager:()=>{managerStarted=true;}},
+  './src/common/services/angelFeed':{initAngelFeed:async()=>{feedStarted=true;},subscribeTokens:()=>{},feedEmitter:emitter},
+  './src/liveTrading/services/socketServer':{initSocketServer:()=>io},
+  './src/common/controllers/authorizationController':{autoLogin:async()=>{brokerStarted=true;return {data:{jwtToken:'mock',feedToken:'mock'}};}},
+  './src/liveTrading/services/orderReconciliation':{startOrderReconciliation:()=>{}},
+  './src/liveTrading/services/tradingRecovery':{recover:async()=>({ready:true})},
+  './src/liveTrading/telegram/pluginGateway':{markUnavailable:()=>{}},
  };
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../server.js'),'utf8'),{
-  require:name=>{if(name==='./src/plugins/telegramSignals')throw new Error('optional module failed');if(name in mocks)return mocks[name];throw new Error(`Unexpected import ${name}`);},
+  require:name=>{if(name==='./src/integrations/telegram.js')throw new Error('optional module failed');if(name in mocks)return mocks[name];throw new Error(`Unexpected import ${name}`);},
   process:{env:{},exit:()=>{exited=true;}},console:{log:()=>{},error:()=>{}}
  });
  await new Promise(resolve=>setImmediate(resolve));assert.equal(brokerStarted,true);assert.equal(managerStarted,true);assert.equal(feedStarted,true);assert.equal(exited,false);
 });
 test('authentication worker session material stays behind the backend client boundary',async()=>{
- const {createAuthClient}=require('../src/plugins/telegramSignals/telegramWorkerClient');const client=createAuthClient({}, {spawn});
+ const {createAuthClient}=require('../src/common/telegram/telegramWorkerClient');const client=createAuthClient({}, {spawn});
  try{
   await client.connect();const result=await client.password('test-only');assert.deepEqual(result,{authenticated:true});assert.equal(client.session(),'backend-only-test-session');
   await client.destroy();assert.equal(client.session(),null);

@@ -10,7 +10,7 @@ const mocks = {
   'totp-generator': () => fakeSecret, dotenv: { config() {} },
   '../services/angelFeed': { setSessionStatus() {} },
 };
-vm.runInNewContext(fs.readFileSync('src/controllers/authorizationController.js', 'utf8'), {
+vm.runInNewContext(fs.readFileSync('src/common/controllers/authorizationController.js', 'utf8'), {
   module: moduleUnderTest, exports: moduleUnderTest.exports,
   require(name) { assert.ok(Object.hasOwn(mocks, name)); return mocks[name]; },
   process: { env: { ANGEL_ONE_USERNAME: 'test-user', ANGEL_ONE_PIN: 'test-pin', ANGEL_ONE_TOTP_SECRET: 'test-seed' } },

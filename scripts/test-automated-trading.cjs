@@ -1,12 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm');
-const { SignalStore } = require('../src/plugins/telegramSignals/signalStore');
-const { SignalManager } = require('../src/plugins/telegramSignals/signalManager');
-const { AutomatedTrading } = require('../src/modules/automation/automatedTrading');
-const { decideEntry } = require('../src/modules/automation/entryDecision');
-const { validateSettings } = require('../src/plugins/telegramSignals/signalValidator');
-const { parseSignal } = require('../src/plugins/telegramSignals/signalParser');
+const { SignalStore } = require('../src/liveTrading/telegram/signalStore');
+const { SignalManager } = require('../src/liveTrading/telegram/signalManager');
+const { AutomatedTrading } = require('../src/liveTrading/automation/automatedTrading');
+const { decideEntry } = require('../src/common/automation/entryDecision');
+const { validateSettings } = require('../src/liveTrading/telegram/signalValidator');
+const { parseSignal } = require('../src/common/telegram/signalParser');
 const expiry = '2099-12-01';
 function fixture(options = {}) {
   const store = new SignalStore(':memory:');
@@ -29,8 +29,8 @@ function fixture(options = {}) {
   manager.connection = 'Connected';
   const moduleStub = { exports: {} };
   const mocks = { '../services/sellQuantity': {}, '../data/trades': { getTrades: () => live, addTrade: row => live.push(row) },
-    './authorizationController': { getSmartApi: () => api } };
-  vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname, '../src/controllers/orderController.js'), 'utf8'), {
+    '../../common/controllers/authorizationController': { getSmartApi: () => api } };
+  vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname, '../src/liveTrading/controllers/orderController.js'), 'utf8'), {
     module: moduleStub, exports: moduleStub.exports, require: name => mocks[name], console: { log() {}, error() {} },
   });
   let health = { ready: true }, quoted;

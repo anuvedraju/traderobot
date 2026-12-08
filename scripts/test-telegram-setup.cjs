@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { TelegramSetup } = require('../src/plugins/telegramSignals/telegramSetup');
-const { setupAccess, createSetupRoutes } = require('../src/plugins/telegramSignals/telegramSetupRoutes');
+const { TelegramSetup } = require('../src/common/telegram/telegramSetup');
+const { setupAccess, createSetupRoutes } = require('../src/common/telegram/telegramSetupRoutes');
 function fixture(options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-setup-'));
   const env = { TELEGRAM_API_ID:'123', TELEGRAM_API_HASH:'private-api-hash', TELEGRAM_SESSION_FILE:path.join(dir,'session') };
@@ -130,7 +130,7 @@ test('production client follows a Telegram phone data-center redirect before req
  let options;
  class MockClient {constructor(_session,_id,_hash,config){options=config;}setLogLevel(){}}
  Module._load=function(name,...args){if(name==='telegram')return {...telegram,TelegramClient:MockClient};return original.call(this,name,...args);};
- try {require('../src/plugins/telegramSignals/telegramAuthRuntime').defaultClient({apiId:123,apiHash:'mock-only'});}
+ try {require('../src/common/telegram/telegramAuthRuntime').defaultClient({apiId:123,apiHash:'mock-only'});}
  finally {Module._load=original;}
  let calls=0,redirects=0;
  const request={classType:'request',className:'auth.SendCode',resolve:async()=>{},getBytes:()=>Buffer.alloc(0)};

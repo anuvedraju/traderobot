@@ -1,11 +1,11 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const {SignalStore}=require('../src/plugins/telegramSignals/signalStore');
-const {SignalManager}=require('../src/plugins/telegramSignals/signalManager');
-const {parseSignal}=require('../src/plugins/telegramSignals/signalParser');
-const {InstrumentResolver}=require('../src/plugins/telegramSignals/instrumentResolver');
-const {validateSettings}=require('../src/plugins/telegramSignals/signalValidator');
+const {SignalStore}=require('../src/liveTrading/telegram/signalStore');
+const {SignalManager}=require('../src/liveTrading/telegram/signalManager');
+const {parseSignal}=require('../src/common/telegram/signalParser');
+const {InstrumentResolver}=require('../src/common/telegram/instrumentResolver');
+const {validateSettings}=require('../src/liveTrading/telegram/signalValidator');
 const examples=['Buy NIFTY 26000 CE above 150\nSL 135\nTarget 170/190+','Buy SENSEX 85000 PE\n280-290\nSL 260\nTarget 320/350','Buy NIFTY 26000 PE above 168 SL 150 Target 190+','Buy SENSEX 85000 CE at 410-420 SL 390 TGT 450/480'];
 const expiry='2099-11-17';
 function fixture(){
@@ -15,10 +15,10 @@ function fixture(){
  const manager=new SignalManager({store,resolver,listener:{start:async()=>{},stop:async()=>{}},getTrades:()=>trades});
  const smartApi={placeOrder:async params=>{placed++;requests.push(params);return {status:true,data:{orderid:`order-${placed}`}};}};
  const module={exports:{}};
- vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/controllers/orderController.js'),'utf8'),{exports:module.exports,module,console:{log:()=>{},error:()=>{}},require:name=>{
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/liveTrading/controllers/orderController.js'),'utf8'),{exports:module.exports,module,console:{log:()=>{},error:()=>{}},require:name=>{
   if(name==='../services/sellQuantity')return {prepareSell:async()=>{throw new Error('BUY forms must not call SELL');}};
   if(name==='../data/trades')return {addTrade:trade=>{trades.push(trade);return trade;},getTrades:()=>trades};
-  if(name==='./authorizationController')return {getSmartApi:()=>smartApi};throw new Error(`Unexpected import ${name}`);
+  if(name==='../../common/controllers/authorizationController')return {getSmartApi:()=>smartApi};throw new Error(`Unexpected import ${name}`);
  }});
  const receive=(extra={})=>manager.receive({telegramChatId:'-100123',telegramMessageId:String(++count),rawMessage:examples[0],receivedAt:new Date().toISOString(),...extra});
  const request=(s,body=s.orderProposal.order,id=s.orderProposal.id)=>({get:name=>name==='x-telegram-signal-id'?s.id:name==='x-telegram-proposal-id'?id:undefined,body});
@@ -93,7 +93,7 @@ test('deleted-message markers survive reopening the database',()=>{
  finally{store?.close('');fs.rmSync(directory,{recursive:true,force:true});}
 });
 test('delete route is protected by existing authentication and accepts the proposal ID',async()=>{
- const {createRoutes}=require('../src/plugins/telegramSignals/signalRoutes');const f=fixture();try{const s=await f.receive(),router=createRoutes(f.manager);assert.equal(router.stack[0].handle.name,'requireFrontendApiKey');const layer=router.stack.find(v=>v.route?.path==='/signals/:id'&&v.route.methods.delete);assert.ok(layer);let body;const res={json:value=>{body=value;},status:()=>res};await layer.route.stack[0].handle({params:{id:s.id}},res);assert.deepEqual(body,{id:s.id,deleted:true});assert.equal(f.store.get(s.id),null);}finally{f.close();}
+ const {createRoutes}=require('../src/liveTrading/telegram/signalRoutes');const f=fixture();try{const s=await f.receive(),router=createRoutes(f.manager);assert.equal(router.stack[0].handle.name,'requireFrontendApiKey');const layer=router.stack.find(v=>v.route?.path==='/signals/:id'&&v.route.methods.delete);assert.ok(layer);let body;const res={json:value=>{body=value;},status:()=>res};await layer.route.stack[0].handle({params:{id:s.id}},res);assert.deepEqual(body,{id:s.id,deleted:true});assert.equal(f.store.get(s.id),null);}finally{f.close();}
 });
 
 test('overlapping live refresh cannot overwrite a newer prepared proposal',async()=>{

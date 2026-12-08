@@ -17,13 +17,13 @@ function load(file, mocks) {
   return module.exports;
 }
 const feedEmitter = new EventEmitter();
-const store = load('src/data/trades.js', {
-  '../services/angelFeed': { subscribeTokens() {} }, fs: { writeFileSync() {}, renameSync() {} },
+const store = load('src/liveTrading/data/trades.js', {
+  '../../common/services/angelFeed': { subscribeTokens() {} }, fs: { writeFileSync() {}, renameSync() {} },
 });
 const closes = [];
 let unwindCalls = 0;
-load('src/tradeManager.js', {
-  './services/angelFeed': { feedEmitter }, './data/trades': store,
+load('src/liveTrading/tradeManager.js', {
+  '../common/services/angelFeed': { feedEmitter }, './data/trades': store,
   './functions': { closeTrade(token) { closes.push(token); } },
   './services/searchCooldown': { startSearchCooldown() {} },
   './services/externalBuyGuard': { exitExternalBuy() { unwindCalls++; } },

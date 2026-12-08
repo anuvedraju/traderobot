@@ -51,11 +51,10 @@ class PaperRuntime {
     }
   }
   async contract(exchange, token) {
-    const { expiryDate, today } = require('../common/telegram/instrumentResolver');
-    const rows = (await this.loadMaster()).filter(r => r.exch_seg === exchange && String(r.token) === String(token) && r.instrumenttype === 'OPTIDX' && expiryDate(r.expiry) >= today());
-    if (rows.length !== 1) throw new Error('Exact unexpired option contract required');
-    const r = rows[0]; const c = { exchange, symboltoken: String(r.token), tradingsymbol: r.symbol, lotSize: Number(r.lotsize), tickSize: Number(r.tick_size) / 100, expiry: expiryDate(r.expiry) };
-    if (!Number.isSafeInteger(c.lotSize) || c.lotSize <= 0 || !(c.tickSize > 0)) throw new Error('Invalid contract metadata');
+    const {isPaperOption,paperContract}=require('./contracts');
+    const rows=(await this.loadMaster()).filter(r=>r.exch_seg===exchange&&String(r.token)===String(token)&&isPaperOption(r));
+    if(rows.length!==1)throw new Error('Exact unexpired index or stock option contract required');
+    const c=paperContract(rows[0]);
     return c;
   }
   async place(input) {

@@ -1,0 +1,21 @@
+const assert=require('node:assert/strict'),{EventEmitter}=require('node:events');
+const {PaperRuntime}=require('../src/paperTrading/runtime');
+const {isPaperOption,searchPaperContracts}=require('../src/paperTrading/contracts');
+const stock={token:'stock-test',symbol:'RELIANCE31DEC20992000CE',name:'RELIANCE',exch_seg:'NFO',instrumenttype:'OPTSTK',lotsize:'250',tick_size:'25',strike:'200000',expiry:'31DEC2099'};
+const rows=[stock,{...stock,token:'put',symbol:'RELIANCE31DEC20992000PE'},...Array.from({length:35},(_,n)=>({...stock,token:`future-${n}`,instrumenttype:'FUTSTK'})),{...stock,token:'cash',exch_seg:'NSE',instrumenttype:'AMXIDX'},{...stock,token:'expired',expiry:'31DEC2000'}];
+assert.equal(isPaperOption(stock),true);assert.equal(searchPaperContracts(rows,'RELIANCE').length,2);
+assert.equal(searchPaperContracts(rows,'reliance 2000 ce')[0].instrumenttype,'OPTSTK');
+let brokerCalls=0;const feed={feedEmitter:new EventEmitter(),getFeedStatus:()=>({isFeedConnected:true,isSessionActive:true}),subscribeTokens(){},placeOrder(){brokerCalls++;throw new Error('Paper must never use broker');}};
+const runtime=new PaperRuntime({feed,loadMaster:async()=>rows,resolver:{},storage:{read:()=>undefined,write(){}}});
+let sequence=0;const tick=()=>feed.feedEmitter.emit('tick',{subscription_mode:'3',exchange_type:'2',token:stock.token,last_traded_price:'1000',best_bid_price:'1000',best_ask_price:'1000',best_bid_quantity:'1000',best_ask_quantity:'1000',exchange_timestamp:String(Date.now()),sequence_number:String(++sequence)});
+(async()=>{try{
+ const c=await runtime.contract('NFO',stock.token);assert.equal(c.lotSize,250);assert.equal(c.tickSize,.25);
+ for(const token of ['future-0','cash','expired'])await assert.rejects(runtime.contract(token==='cash'?'NSE':'NFO',token),/option contract/);
+ runtime.engine.configure({enabled:true,defaultProductType:'CARRYFORWARD',latencyMs:0,slippageBps:0,spreadBps:0});tick();
+ const order=await runtime.place({execution_mode:'PAPER',exchange:'NFO',symboltoken:stock.token,lots:2,ordertype:'MARKET',clientOrderId:'stock-option-test',contract:{lotSize:1},instrumenttype:'FUTSTK'});
+ assert.equal(order.quantity,500);assert.equal(order.instrumenttype,'OPTSTK');tick();
+ const p=runtime.engine.state.positions[0];assert.equal(p.instrumenttype,'OPTSTK');assert.equal(p.quantity,500);assert.equal(p.producttype,'CARRYFORWARD');
+ runtime.engine.close(p.orderid);tick();assert.equal(runtime.engine.state.positions[0].trade_status,'closed');assert.equal(runtime.engine.state.cash,100000-76);assert.equal(brokerCalls,0);
+ assert.equal(require('../src/common/telegram/signalParser').parseSignal('BUY RELIANCE 2000 CE ABOVE 10').status,'PARSE_FAILED','live Telegram scope is unchanged');
+ console.log('PASS: paper stock CE/PE search, exact option validation, verified lots/ticks, isolated fills/exits/charges and unchanged live Telegram scope');
+}finally{runtime.close();}})().catch(error=>{console.error(error);process.exitCode=1});

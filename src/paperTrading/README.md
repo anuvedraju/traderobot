@@ -37,7 +37,7 @@ positions and pending orders, preserving explicit targets and historical rows.
 
 ## Matching and account model
 
-Long NFO/BFO index-option BUY entries support MARKET, LIMIT, STOPLOSS_LIMIT and
+Long NFO/BFO index-option and stock-option BUY entries support MARKET, LIMIT, STOPLOSS_LIMIT and
 STOPLOSS_MARKET. Triggered entries remain triggered through pullbacks. Matching
 waits for configured latency and a subsequent fresh tick; it never fills from
 historical prices at placement or after reconnect. Prices use ask for BUY and bid
@@ -133,7 +133,7 @@ paper-screen handler checks).
 
 Remaining limits: no exchange queue-position model, full-depth sweep, exact tax
 rounding, portfolio/SPAN margin, independent Telegram receiver, or distributed
-paper ledger. Only long index options are currently supported. Idle contract-preview subscriptions expire after five minutes; up to 100 paper
+paper ledger. Long index and stock options are supported; futures, cash equities and short option entries are excluded. Idle contract-preview subscriptions expire after five minutes; up to 100 paper
 contracts may be watched concurrently. Live mode-1 subscriptions are unaffected. No real broker order
 is needed for tests; real-session market-data and device visual smoke testing are
 still required before relying on the simulator for comparisons with live results.
@@ -158,3 +158,7 @@ Paper settings also provide Clear completed history (`POST /api/paper/history/cl
 It removes completed trades and logs while retaining active orders, running/closing
 positions and their backing records. Cash, capital, settings, accumulated charges
 and replay keys remain unchanged. It does not call the full account reset.
+
+Paper contract search/validation lives in `contracts.js` and admits unexpired
+OPTIDX/OPTSTK contracts only. Stock options use broker-provided lots and tick sizes.
+This does not extend the index-only Telegram parser/resolver or live execution.

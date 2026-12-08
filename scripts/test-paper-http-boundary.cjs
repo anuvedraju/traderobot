@@ -3,7 +3,7 @@ const handlers={},middleware=[],calls=[];
 const runtime={engine:{snapshot:()=>({execution_mode:'PAPER'}),execution:{modify:i=>calls.push(['modify',i]),cancel:i=>calls.push(['cancel',i])},close:id=>calls.push(['close',id]),risk:(id,patch)=>calls.push(['risk',id,patch]),configure:s=>calls.push(['settings',s]),reset:(capital,confirmation)=>calls.push(['reset',capital,confirmation])},place:i=>calls.push(['place',i]),executeSignal:id=>calls.push(['signal',id]),signalAction:(id,action)=>calls.push(['signal-action',id,action])};
 const router={use:fn=>middleware.push(fn),get:(p,fn)=>handlers[`GET ${p}`]=fn,post:(p,fn)=>handlers[`POST ${p}`]=fn};
 const moduleStub={exports:{}};
-vm.runInNewContext(fs.readFileSync('src/paperTrading/routes.js','utf8'),{module:moduleStub,exports:moduleStub.exports,require:name=>{if(name==='express')return {Router:()=>router};if(name==='./runtime')return {getRuntime:()=>runtime};assert.fail(`Unexpected broker import ${name}`)}});
+vm.runInNewContext(fs.readFileSync('src/paperTrading/routes.js','utf8'),{module:moduleStub,exports:moduleStub.exports,require:name=>{if(name==='express')return {Router:()=>router};if(name==='./contracts')return require('../src/paperTrading/contracts');if(name==='./runtime')return {getRuntime:()=>runtime};assert.fail(`Unexpected broker import ${name}`)}});
 moduleStub.exports.routes();
 const response=()=>({status(n){this.code=n;return this},json(body){this.body=body;return this}});
 (async()=>{

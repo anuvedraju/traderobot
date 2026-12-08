@@ -5,8 +5,8 @@ const { buildOrderProposal, sameContract } = require('../common/telegram/orderPr
 const { decideEntry } = require('../common/automation/entryDecision');
 let singleton;
 class PaperRuntime {
-  constructor({ feed, loadMaster, resolver, storage, emit = () => {} }) {
-    Object.assign(this, { feed, loadMaster, resolver, emit }); this.watched = new Map(); this.busySignals = new Set(); this.closed = false;
+  constructor({ feed, loadMaster, resolver, storage, emit = () => {}, telegramReady = true }) {
+    Object.assign(this, { feed, loadMaster, resolver, emit }); this.watched = new Map(); this.busySignals = new Set(); this.closed = false; this.telegramReady=telegramReady;
     this.engine = new PaperEngine({ storage, onChange: () => {} });
     this.onStatus = status => { this.engine.setConnected(Boolean(status.isFeedConnected && status.isSessionActive)); };
     this.onTick = tick => {
@@ -31,6 +31,7 @@ class PaperRuntime {
       try { this.emit('paper:state', this.engine.snapshot()); } catch (_) {}
     }, 1000); this.timer.unref();
   }
+  setTelegramReady(ready){this.telegramReady=ready===true;}
   watch(c) {
     if (this.closed) throw new Error('Paper runtime stopped');
     const key = this.engine.quoteKey(c);
@@ -128,7 +129,7 @@ class PaperRuntime {
       const fresh = () => {
         const current = this.engine.state.signals[id];
         const age = Date.now() - Date.parse(current?.receivedAt);
-        if (this.closed || !current || current.invalidated || !Number.isFinite(age) || age < -1000 || age > (automated ? Math.min(this.engine.state.settings.autoMaxSignalAgeSeconds,this.engine.state.settings.maxSignalAgeSeconds) : this.engine.state.settings.maxSignalAgeSeconds) * 1000 || !this.engine.state.settings.enabled || (automated && !this.engine.state.settings.autoTradingEnabled) || JSON.stringify(this.engine.state.settings) !== initial) throw new Error('Paper signal expired, disabled or settings changed');
+        if (this.closed || !current || current.invalidated || !Number.isFinite(age) || age < -1000 || age > (automated ? Math.min(this.engine.state.settings.autoMaxSignalAgeSeconds,this.engine.state.settings.maxSignalAgeSeconds) : this.engine.state.settings.maxSignalAgeSeconds) * 1000 || !this.engine.state.settings.enabled || (automated && (!this.engine.state.settings.autoTradingEnabled || !this.telegramReady)) || JSON.stringify(this.engine.state.settings) !== initial) throw new Error('Paper signal expired, disabled or settings changed');
       };
       fresh();
       const expiry = s[{ NIFTY: 'niftyExpiry', BANKNIFTY: 'bankniftyExpiry', SENSEX: 'sensexExpiry' }[signal.parsedSignal.underlying]];
@@ -183,7 +184,7 @@ function getRuntime() {
     const { loadScripMaster } = require('../common/controllers/searchController');
     const { InstrumentResolver } = require('../common/telegram/instrumentResolver');
     singleton = new PaperRuntime({ feed: require('../common/services/angelFeed'), loadMaster: loadScripMaster,
-      resolver: new InstrumentResolver(), storage: new PaperStorage(path.join(__dirname,'../../var/paperTrading/state.json')) });
+      resolver: new InstrumentResolver(), telegramReady:false, storage: new PaperStorage(path.join(__dirname,'../../var/paperTrading/state.json')) });
     process.once('exit', () => singleton?.close());
   }
   return singleton;

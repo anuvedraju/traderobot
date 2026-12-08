@@ -22,6 +22,8 @@ const tick=(price=100,sequence=1)=>feed.feedEmitter.emit('tick',{subscription_mo
  feed.feedEmitter.emit('feedStatus',{isFeedConnected:true,isSessionActive:true});tick(101,3);
  runtime.observe(signal('race'));resolveContract=true;const job=runtime.executeSignal('race',true);e.configure({enabled:false});resolveContract(c);await assert.rejects(job,/disabled/);assert.equal(e.state.orders.length,1);
  resolveContract=null;e.configure({enabled:true});runtime.observe(signal('invalidated'));runtime.invalidate('invalidated');await assert.rejects(runtime.executeSignal('invalidated'),/unavailable/);
+ runtime.observe(signal('telegram-disconnected'));runtime.setTelegramReady(false);await assert.rejects(runtime.executeSignal('telegram-disconnected',true),/disabled/);assert.equal(e.state.signals['telegram-disconnected'].orderid,undefined);runtime.setTelegramReady(true);runtime.invalidate('telegram-disconnected');
+ runtime.observe(signal('telegram-race'));resolveContract=true;const telegramJob=runtime.executeSignal('telegram-race',true);runtime.setTelegramReady(false);resolveContract(c);await assert.rejects(telegramJob,/disabled/);assert.equal(e.state.signals['telegram-race'].orderid,undefined);resolveContract=null;runtime.setTelegramReady(true);runtime.invalidate('telegram-race');
  // Recovered virtual order and signal IDs must not touch any live API.
  const restored = new PaperRuntime({feed,storage:{read:()=>structuredClone(disk),write(){}},resolver:{resolve:async()=>c},loadMaster:async()=>[]});
  try {assert.equal(restored.engine.state.signals['signal-one'].orderid,e.state.signals['signal-one'].orderid);await restored.executeSignal('signal-one');assert.equal(restored.engine.state.orders.length,1)}finally{restored.close()}

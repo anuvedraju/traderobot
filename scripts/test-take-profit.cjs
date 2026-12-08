@@ -59,9 +59,12 @@ for (const value of [null, '', undefined, 'invalid']) {
 
 for (const exchange of ['BFO', 'NFO']) {
   const position = scenario(null, exchange);
-  position.tick(280);
-  assert.equal(position.trade.take_profit, null, 'exactly 1800 must not activate exchange floor');
+  position.tick(250);
+  assert.equal(position.trade.take_profit, null, 'exactly 1500 must not activate exchange floor');
   assert.equal(position.closes.length, 0);
+  position.tick(260);
+  assert.equal(position.trade.take_profit,950,'above 1500 activates the floor without peak auto-close');
+  assert.equal(position.closes.length,0);
   position.tick(290);
   assert.equal(position.trade.take_profit, 950, 'preserve current exchange floor');
   assert.equal(position.trade.stop_loss, 10);

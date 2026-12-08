@@ -43,6 +43,9 @@ async function boot({ app, io, instrumentService, database } = {}) {
         try{require('../paperTrading/runtime').getRuntime().invalidate(data.id);}catch(error){console.error('Paper source invalidation:',error.message);}
         return;
       }
+      if(['telegram:status','telegram:settingsUpdated'].includes(event)){
+        try{require('../paperTrading/runtime').getRuntime().setTelegramReady(manager.connection==='Connected'&&!manager.listenerFaulted&&!manager.closed&&manager.store.settings().enabled);}catch(error){console.error('Paper Telegram readiness:',error.message);}
+      }
       socket.emit(event, data);
       if (event === "telegram:newSignal" || event === "telegram:signalUpdated") {
         try { const paper = require("../paperTrading/runtime").getRuntime(); if (event === "telegram:newSignal" || data.invalidated) paper.observe(data); }
@@ -52,6 +55,7 @@ async function boot({ app, io, instrumentService, database } = {}) {
         try { push.enqueue(data); } catch (_) { console.warn('[Push] Could not queue proposal'); }
       }
     };
+    try{require('../paperTrading/runtime').getRuntime().setTelegramReady(manager.connection==='Connected'&&!manager.listenerFaulted&&manager.store.settings().enabled);}catch(_){}
     app.use("/api/plugins/telegram/setup", createSetupRoutes(setup));
     app.use("/api/plugins/telegram", createRoutes(manager));
     instance = {
@@ -60,7 +64,9 @@ async function boot({ app, io, instrumentService, database } = {}) {
       getStatus: () => manager.status(),
       async shutdown() {
         app.locals.telegramSignals = { ready: false, error: "Telegram Signals has shut down." };
-        manager.closed = true; await manager.automation?.close(); push?.close(); clearInterval(heartbeat); await setup.shutdown(); await manager.queue; await manager.disable();
+        manager.closed = true;
+        try{require('../paperTrading/runtime').getRuntime().setTelegramReady(false);}catch(_){}
+        await manager.automation?.close(); push?.close(); clearInterval(heartbeat); await setup.shutdown(); await manager.queue; await manager.disable();
         while (manager.busy) await new Promise(resolve => setTimeout(resolve, 25));
         socket.close(); store.releaseLease(owner);
         // Process-final: keep the store open for requests already in progress.

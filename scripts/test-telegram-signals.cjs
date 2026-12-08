@@ -12,7 +12,8 @@ function fixture(){
  const store=new SignalStore(':memory:');store.saveSettings({...store.settings(),enabled:true,telegramChannelId:'-100123',niftyExpiry:expiry,sensexExpiry:expiry});
  const trades=[];let count=0,placed=0;const requests=[];
  const resolver={resolve:async p=>({tradingsymbol:`${p.underlying}_TEST_${p.optionType}`,symboltoken:'123',exchange:p.underlying==='NIFTY'?'NFO':'BFO',expiry,lotSize:25,tickSize:0.05}),expiries:async()=>({NIFTY:[expiry,'2099-11-24'],SENSEX:[expiry]})};
- const manager=new SignalManager({store,resolver,listener:{start:async()=>{},stop:async()=>{}},getTrades:()=>trades});
+ const manager=new SignalManager({store,resolver,listener:{start:async(_channels,_message,_invalidation,status)=>status?.('Connected'),stop:async()=>{}},getTrades:()=>trades});
+ manager.connection='Connected';
  const smartApi={placeOrder:async params=>{placed++;requests.push(params);return {status:true,data:{orderid:`order-${placed}`}};}};
  const module={exports:{}};
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/liveTrading/controllers/orderController.js'),'utf8'),{exports:module.exports,module,console:{log:()=>{},error:()=>{}},require:name=>{
@@ -142,4 +143,19 @@ test('live DELETE passes through authentication/mode middleware and removes the 
   const deleted=await invoke('LIVE');assert.equal(deleted.code,200);assert.deepEqual(deleted.body,{id:signal.id,deleted:true});assert.equal(f.store.get(signal.id),null);
   assert.deepEqual((await invoke('LIVE')).body,{id:signal.id,deleted:true});
  }finally{if(previous===undefined)delete process.env.FRONTEND_API_AUTH_KEY;else process.env.FRONTEND_API_AUTH_KEY=previous;f.close();}
+});
+
+test('manual readiness follows Telegram connection and settings saves publish reconnect state immediately',async()=>{
+ const f=fixture();try{
+  f.manager.connection='Connected';assert.equal(f.manager.status().executionReady,true);
+  const proposal=await f.receive();
+  f.manager.connection='Disconnected';assert.equal(f.manager.status().executionReady,false);
+  await assert.rejects(f.manager.placeBuy(f.request(proposal),f.response(),f.controller.placeOrder),/reconnect/);assert.equal(f.placed(),0);
+  f.manager.connection='Connected';let releaseStop;
+  f.manager.listener.stop=()=>new Promise(resolve=>{releaseStop=resolve});
+  const saving=f.manager.updateSettings({defaultLots:2});
+  for(let i=0;i<30&&!releaseStop;i++)await Promise.resolve();
+  assert.ok(releaseStop);assert.equal(f.manager.connection,'Connecting');assert.equal(f.manager.status().executionReady,false);
+  releaseStop();await saving;
+ }finally{f.close();}
 });

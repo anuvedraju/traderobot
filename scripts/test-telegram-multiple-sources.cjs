@@ -27,7 +27,7 @@ test('two sources ingest, chatter creates no rows, removed groups cannot submit,
  const store=new SignalStore(':memory:');const expiry='2099-11-17';
  store.saveSettings({...store.settings(),enabled:true,telegramChannelIds:['-1001','-1002'],niftyExpiry:expiry,bankniftyExpiry:expiry,sensexExpiry:expiry});
  let listened;const resolver={expiries:async()=>({NIFTY:[expiry],BANKNIFTY:[expiry],SENSEX:[expiry]}),resolve:async(p,e)=>({tradingsymbol:`${p.underlying}${p.strike}PE`,symboltoken:String(p.strike),exchange:p.underlying==='SENSEX'?'BFO':'NFO',expiry:e,lotSize:25,tickSize:0.05})};
- const manager=new SignalManager({store,resolver,listener:{start:async ids=>{listened=ids;},stop:async()=>{}}});
+ const manager=new SignalManager({store,resolver,listener:{start:async(ids,_message,_invalidation,status)=>{listened=ids;status?.('Connected');},stop:async()=>{}}});
  try {
   await manager.enable();assert.deepEqual(listened,['-1001','-1002']);
   let seq=0;const receive=(raw,chat)=>manager.receive({telegramChatId:chat,telegramMessageId:String(++seq),rawMessage:raw,receivedAt:new Date().toISOString()});

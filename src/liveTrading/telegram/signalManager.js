@@ -10,7 +10,7 @@ class SignalManager{
   constructor({store,resolver,listener,emit=()=>{},getTrades=()=>require('../data/trades').getTrades()}){
     Object.assign(this,{store,resolver,listener,emit,getTrades});this.connection='Disabled';this.listenerFaulted=false;this.generation=0;this.queue=Promise.resolve();this.busy=false;
   }
-  status(){return {connection:this.connection,enabled:this.store.settings().enabled,executionReady:!this.closed&&!this.listenerFaulted,executionBlockReason:this.listenerFaulted?'Telegram listener failed; reconnect before using the form.':null};}
+  status(){return {connection:this.connection,enabled:this.store.settings().enabled,executionReady:!this.closed&&!this.listenerFaulted&&this.connection==='Connected'&&this.store.settings().enabled,executionBlockReason:this.listenerFaulted?'Telegram listener failed; reconnect before using the form.':this.closed?'Telegram service stopped':!this.store.settings().enabled?'Telegram receiving is disabled':this.connection!=='Connected'?`Telegram ${this.connection.toLowerCase()}; reconnect before using the form`:null};}
   setStatus(connection){this.connection=connection;this.emit('telegram:status',this.status());}
   change(id,expected,status,patch){const s=this.store.transition(id,expected,status,patch);this.emit('telegram:signalUpdated',s);return s;}
   async initialize(){
@@ -59,6 +59,8 @@ class SignalManager{
       next=validateSettings(input,this.store.settings());
       if(next.enabled&&!channelIds(next).length)throw new Error('Configure the Telegram source ID first');
       ++this.generation;this.store.saveSettings(next);
+      this.setStatus(next.enabled?'Connecting':'Disabled');
+      this.emit('telegram:settingsUpdated',next);
       for(const s of this.store.reviewable()){
         const key=expiryKey(s.parsedSignal?.underlying);
         if(s.status==='PENDING_APPROVAL'&&(next[key]!==previous[key]||!channelIds(next).includes(String(s.telegramChatId))))
@@ -88,7 +90,7 @@ class SignalManager{
     s=this.store.get(s.id);this.emit('telegram:newSignal',s);return s;
   }
   invalidate(chat,ids,reason){for(const id of ids){const s=this.store.find(chat,id);if(!s)continue;this.emit('telegram:sourceInvalidated',{id:s.id});if(['PARSED',...pending,...(s.executionSource==='TELEGRAM_AUTO'?['APPROVED','WAITING_FOR_ENTRY']:[])].includes(s.status))this.change(s.id,[s.status],'NEEDS_REVIEW',{invalidated:true,validationErrors:[reason]});else this.store.audit(s.id,'SOURCE_CHANGED_AFTER_SUBMISSION',{reason});}}
-  assertForm(s){const settings=this.store.settings();if(!s||!pending.includes(s.status)||s.invalidated)throw new Error('This proposal is not available for a BUY order');if(this.closed||this.listenerFaulted||!settings.enabled||!channelIds(settings).includes(String(s.telegramChatId)))throw new Error('Enable Telegram receiving and reconnect before using this form');if(!fresh(s,settings))throw new Error('Signal expired; use a fresh call');return settings;}
+  assertForm(s){const settings=this.store.settings();if(!s||!pending.includes(s.status)||s.invalidated)throw new Error('This proposal is not available for a BUY order');if(this.closed||this.listenerFaulted||this.connection!=='Connected'||!settings.enabled||!channelIds(settings).includes(String(s.telegramChatId)))throw new Error('Enable Telegram receiving and reconnect before using this form');if(!fresh(s,settings))throw new Error('Signal expired; use a fresh call');return settings;}
   async prepare(id,{lots,stopLossAmount}={}){const s=this.store.get(id),settings=this.assertForm(s),generation=this.generation;
     const instrument=await this.resolver.resolve(s.parsedSignal,s.expirySnapshot);const amount=stopLossAmount??s.stopLossAmount??settings.defaultStopLossAmount;
     const orderProposal=buildOrderProposal(s,instrument,lots??s.lots??settings.defaultLots,amount);

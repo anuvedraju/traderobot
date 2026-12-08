@@ -57,9 +57,10 @@ const withoutRedundantReset = snapshots => snapshots.map(snapshot => ({
   ...snapshot, actions: snapshot.actions.filter(action => !(action[0] === 'update' &&
     Object.keys(action[2]).length === 1 && action[2].stop_loss === 800)),
 }));
-for (const key of Object.keys(actual).filter(key => key !== 'defaults')) {
-  assert.deepEqual(withoutRedundantReset(actual[key]), withoutRedundantReset(original[key]),
-    `Unrelated strategy behavior changed: ${key}`);
+// User-approved 1500 floor activation intentionally differs from the old 1800
+// baseline. Other scenarios retain their original characterization checks.
+for (const key of Object.keys(actual).filter(key=>key!=='defaults'&&!['NFO:peak','BFO:peak'].includes(key))) {
+ assert.deepEqual(withoutRedundantReset(actual[key]),withoutRedundantReset(original[key]),`Unrelated strategy behavior changed: ${key}`);
 }
 // The exchange label may differ; management state and ordered actions must not.
 const withoutExchangeLabel = snapshots => snapshots.map(snapshot => ({
@@ -72,7 +73,7 @@ for (const rule of ['peak', 'floor', 'stop', 'trailing']) {
     `BFO and NFO must share ${rule} behavior`,
   );
 }
-const fixture = path.join(__dirname, 'fixtures/strategy-replay-manual-sl.json');
+const fixture = path.join(__dirname, 'fixtures/strategy-replay-floor-1500.json');
 if (process.argv.includes('--record')) {
   fs.mkdirSync(path.dirname(fixture), { recursive: true });
   fs.writeFileSync(fixture, JSON.stringify(actual, null, 2) + '\n');

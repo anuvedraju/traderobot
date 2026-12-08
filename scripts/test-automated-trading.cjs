@@ -25,7 +25,7 @@ function fixture(options = {}) {
   const resolver = { resolve: async parsed => ({ tradingsymbol: `${parsed.underlying}${parsed.strike}${parsed.optionType}`,
     symboltoken: String(parsed.strike), exchange: parsed.underlying === 'SENSEX' ? 'BFO' : 'NFO', expiry, lotSize: 25, tickSize: 0.05 }),
     expiries: async () => ({ NIFTY: [expiry], BANKNIFTY: [expiry], SENSEX: [expiry] }) };
-  const manager = new SignalManager({ store, resolver, listener: { start: async () => {}, stop: async () => {} }, getTrades: () => live });
+  const manager = new SignalManager({ store, resolver, listener: { start: async (_channels,_message,_invalidation,status) => status?.('Connected'), stop: async () => {} }, getTrades: () => live });
   manager.connection = 'Connected';
   const moduleStub = { exports: {} };
   const mocks = { '../services/sellQuantity': {}, '../data/trades': { getTrades: () => live, addTrade: row => live.push(row) },

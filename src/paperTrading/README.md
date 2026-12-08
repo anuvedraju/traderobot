@@ -153,3 +153,8 @@ Deploy the updated backend, desktop bundle and mobile client together. Older
 clients without mode tags receive HTTP 400 from guarded APIs; there is no legacy
 fallback to live execution. This mode tag is an isolation guard, not a substitute
 for API-key authentication.
+
+Paper settings also provide Clear completed history (`POST /api/paper/history/clear`).
+It removes completed trades and logs while retaining active orders, running/closing
+positions and their backing records. Cash, capital, settings, accumulated charges
+and replay keys remain unchanged. It does not call the full account reset.

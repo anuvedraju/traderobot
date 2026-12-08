@@ -28,4 +28,8 @@ at=Date.parse('2026-12-09T10:00:00+05:30');e.setConnected(true);tick();place('IN
 at=Date.parse('2026-12-10T08:00:00+05:30');e=new PaperEngine({storage,now:()=>at});
 assert.equal(e.state.positions.find(p=>p.producttype==='INTRADAY').trade_status,'closing');
 assert.equal(e.state.positions.find(p=>p.producttype==='CARRYFORWARD').trade_status,'running');
+const beforeClear=e.snapshot().account,settingsBefore=JSON.stringify(e.state.settings),activeBefore=e.state.orders.filter(o=>['pending','partial'].includes(o.status)).map(o=>o.orderid);
+e.clearHistory();assert.deepEqual(e.snapshot().account,beforeClear);assert.equal(JSON.stringify(e.state.settings),settingsBefore);
+assert.deepEqual(e.state.orders.filter(o=>['pending','partial'].includes(o.status)).map(o=>o.orderid),activeBefore);
+const recovered=new PaperEngine({storage,now:()=>at});assert.equal(recovered.state.cash,e.state.cash);assert.equal(recovered.state.positions.length,e.state.positions.length);
 console.log('PASS: IST 15:25 square-off, carry-forward, same-day history, next-day startup cleanup, preserved cash/charges/settings and offline cutoff recovery');

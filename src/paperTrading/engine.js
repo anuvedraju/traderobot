@@ -293,6 +293,20 @@ class PaperEngine {
     if (patch.enabled === false) for (const o of this.state.orders.filter(o => active(o) && o.transactiontype === 'BUY')) { o.status = 'cancelled'; o.reserved = 0; }
     this.log('SETTINGS_CHANGED', { patch }); return this.state.settings;
   }); }
+  clearHistory() {
+    return this.transaction(()=>{
+      const positions=this.state.positions.filter(p=>p.trade_status!=='closed');
+      const positionIds=new Set(positions.map(p=>p.orderid)),entryIds=new Set(positions.map(p=>p.entryOrderId));
+      const orders=this.state.orders.filter(o=>active(o)||entryIds.has(o.orderid)||positionIds.has(o.positionId));
+      const kept=new Set(orders.map(o=>o.orderid));
+      const removed=this.state.orders.filter(o=>!kept.has(o.orderid));
+      this.state.archivedCharges=(this.state.archivedCharges||0)+removed.reduce((sum,o)=>sum+o.fills.reduce((n,f)=>n+f.charges,0),0);
+      this.state.positions=positions;this.state.orders=orders;
+      for(const signal of Object.values(this.state.signals))if(signal.orderid&&!kept.has(signal.orderid))signal.archived=true;
+      this.state.logs=[];this.log('HISTORY_CLEARED',{removedOrders:removed.length});
+      return {removedOrders:removed.length};
+    });
+  }
   reset(capital, confirmation) {
     if (confirmation !== 'RESET PAPER TRADING') throw new Error('Type RESET PAPER TRADING to confirm');
     if (this.state.positions.some(p => p.trade_status !== 'closed') || this.state.orders.some(active)) throw new Error('Close positions and cancel pending orders before resetting');

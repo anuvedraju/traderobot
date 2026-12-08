@@ -33,6 +33,7 @@ function routes() {
   router.post('/positions/:id/close', route((req,r) => r.engine.close(req.params.id)));
   router.post('/positions/:id/risk', route((req,r) => r.engine.risk(req.params.id,req.body.patch || {})));
   router.post('/settings', route((req,r) => r.engine.configure(req.body.settings || {})));
+  router.post('/history/clear', route((req,r) => r.engine.clearHistory()));
   router.post('/reset', route((req,r) => r.engine.reset(req.body.capital,req.body.confirmation)));
   router.post('/signals/:id/execute', route((req,r) => r.executeSignal(req.params.id,false,req.body)));
   router.post('/signals/:id/prepare', route((req,r)=>r.prepareSignal(req.params.id,true)));

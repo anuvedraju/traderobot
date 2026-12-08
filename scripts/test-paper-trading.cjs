@@ -109,3 +109,11 @@ for(const type of ['MARKET','LIMIT','STOPLOSS_LIMIT','STOPLOSS_MARKET']) {
  assert.equal(migrated.state.positions[0].target,50,'manual selections survive migration');
 }
 console.log('PASS: independent paper orders, triggers, latency, depth, partial fills, capital, fees, stops, trailing, disable, restart, reset, storage failure and mode isolation');
+
+{
+ const f=fixture({flatChargePerOrder:38});const o=f.place();f.tick(100);const p=f.e.state.positions[0];
+ f.e.close(p.orderid);f.tick(100);const before=f.e.snapshot().account;
+ f.e.clearHistory();assert.equal(f.e.state.orders.length,0);assert.equal(f.e.state.positions.length,0);
+ assert.deepEqual(f.e.snapshot().account,before);f.e.clearHistory();assert.deepEqual(f.e.snapshot().account,before);
+ assert.ok(f.e.state.keys);assert.throws(()=>f.e.execution.place({execution_mode:'PAPER',clientOrderId:Object.keys(f.e.state.keys)[0],contract:c,ordertype:'MARKET',lots:1,stoploss:800}),/history/);
+}

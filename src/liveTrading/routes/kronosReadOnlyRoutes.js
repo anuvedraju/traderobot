@@ -11,7 +11,7 @@ feedEmitter.on('tick', tick => {
   // Tick protocol uses numeric exchange_type; don't guess when unknown.
   const exchange = ({1:'NSE',2:'NFO',3:'BSE',4:'BFO',5:'MCX'})[tick.exchange_type] || tick.exchange;
   if (!exchange) return;
-  quotes.set(`${exchange}:${token}`, {token, exchange, price, timestamp:Date.now()});
+  quotes.set(`${exchange}:${token}`, {token, exchange, price, timestamp:Number(tick.exchange_timestamp)>0?Number(tick.exchange_timestamp):null, received_at:Date.now(), source:'feed'});
   if (quotes.size > 2000) quotes.delete(quotes.keys().next().value);
 });
 
@@ -27,7 +27,38 @@ function validateQuery(q, now = Date.now()) {
 const router=express.Router();
 let busy=false, lastRequest=0;
 const cache=new Map();
-router.get('/quotes',(_req,res)=>res.json({success:true,data:[...quotes.values()].filter(q=>Date.now()-q.timestamp<120000)}));
+router.get('/quotes',(_req,res)=>res.json({success:true,data:[...quotes.values()].filter(q=>Date.now()-(q.received_at||q.timestamp)<120000)}));
+// A narrow fallback for searched instruments without an existing feed subscription.
+// This never subscribes/unsubscribes tokens and cannot invoke any execution API.
+const { quoteTime } = require('../../common/automation/quoteTime');
+let ltpBusy=false, lastLtpRequest=0;
+const ltpCache=new Map();
+router.get('/ltp', async(req,res)=>{
+  const {exchange,symboltoken}=req.query;
+  if (!['NSE','NFO','BSE','BFO'].includes(exchange) || !/^\d{1,20}$/.test(symboltoken || ''))
+    return res.status(400).json({success:false,error:'Invalid exchange or symbol token'});
+  const key=`${exchange}:${symboltoken}`, now=Date.now();
+  const passive=quotes.get(key);
+  if (passive && Number.isFinite(passive.timestamp) && now-passive.timestamp>=-2000 && now-passive.timestamp<10000) return res.json({success:true,data:{...passive,source:'feed'}});
+  const cached=ltpCache.get(key);
+  if(cached && now-cached.received_at<5000) return res.json({success:true,data:cached});
+  if(ltpBusy || now-lastLtpRequest<5000){
+    res.set('Retry-After','5');return res.status(429).json({success:false,error:'Read-only quote budget busy; retry later'});
+  }
+  ltpBusy=true;lastLtpRequest=now;
+  const deadline=setTimeout(()=>{if(!res.headersSent)res.status(504).json({success:false,error:'Quote request timed out'});},8000);
+  try{
+    const response=await getSmartApi().marketData({mode:'FULL',exchangeTokens:{[exchange]:[symboltoken]}});
+    const payload=response?.data?.fetched ? response : response?.data;
+    const row=payload?.status===true && payload.data?.fetched?.find(r=>String(r.symbolToken)===symboltoken && r.exchange===exchange);
+    const price=Number(row?.ltp), timestamp=quoteTime(row?.exchFeedTime);
+    if(!Number.isFinite(price)||price<=0)throw new Error('No valid quote');
+    const data={exchange,token:symboltoken,price,timestamp:Number.isFinite(timestamp)?timestamp:null,received_at:Date.now(),source:'rest'};
+    ltpCache.set(key,data);if(ltpCache.size>100)ltpCache.delete(ltpCache.keys().next().value);
+    if(!res.headersSent)res.json({success:true,data});
+  }catch(_){if(!res.headersSent)res.status(503).json({success:false,error:'Broker quote unavailable'});}
+  finally{clearTimeout(deadline);ltpBusy=false;}
+});
 router.get('/candles', async(req,res)=>{
   const params=validateQuery(req.query);
   if (!params) return res.status(400).json({success:false,error:'Invalid instrument, interval or date range (maximum 30 days)'});

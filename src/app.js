@@ -19,6 +19,9 @@ app.use(express.json());
 // Paper routes are independently authenticated; they never dispatch to live execution.
 app.use("/api/paper", requireFrontendApiKey, require("./paperTrading/routes").routes());
 
+// Authenticated, isolated read-only market data for the local KronosAI client.
+app.use("/api/kronos", requireFrontendApiKey, require("./liveTrading/routes/kronosReadOnlyRoutes"));
+
 // Register all routes
 app.use("/api/auth", authRoutes);
 app.use("/api/order", requireFrontendApiKey, orderRoutes);

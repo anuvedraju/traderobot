@@ -33,11 +33,13 @@ class PaperEngine {
     Object.assign(this, { storage, now, onChange }); this.quotes = new Map(); this.connected = false; this.fault = null;
     this.state = storage.read() || { version: 1, trailingDefaultsVersion: 1, execution_mode: 'PAPER', revision: 0, settings: { ...defaults }, cash: defaults.capital, orders: [], positions: [], keys: {}, signals: {}, logs: [], cooldownUntil: 0 };
     this.validate();
+    // Legacy snapshots may contain a live-style stop-loss cooldown. Paper has none.
+    this.state.cooldownUntil = 0;
     this.migrateTrailingDefaults();
     this.execution = executionInterface('PAPER', { place: input => this.place(input), modify: input => this.modify(input.orderid, input), cancel: input => this.cancel(input.orderid) });
     this.strategy = createPositionStrategy({
       updateTrade: (id, patch) => { const p = this.position(id); if (patch.execution_mode || patch.orderid) throw new Error('Immutable paper identity'); Object.assign(p, patch); },
-      closeTrade: id => this.closeInternal(id), startSearchCooldown: () => { this.state.cooldownUntil = this.now() + 300000; },
+      closeTrade: id => this.closeInternal(id), startSearchCooldown: () => {},
       logger: { log: message => this.log('STRATEGY', { message }) },
     });
     this.startSession();
@@ -168,7 +170,7 @@ class PaperEngine {
     const placed = this.transaction(() => {
       if (input.transactiontype === 'SELL') { const order = this.closeInternal(input.positionId); if (order) this.state.keys[key] = { orderid: order.orderid, fingerprint }; return order; }
       if (input.transactiontype && input.transactiontype !== 'BUY') throw new Error('Only long option entries supported');
-      if (!this.state.settings.enabled || this.now() < this.state.cooldownUntil) throw new Error('Paper entries disabled or stop-loss cooldown active');
+      if (!this.state.settings.enabled) throw new Error('Paper entries disabled');
       const producttype=input.producttype || this.state.settings.defaultProductType;
       if(!['INTRADAY','CARRYFORWARD'].includes(producttype))throw new Error('Invalid paper product');
       if(producttype==='INTRADAY' && session(this.now()).minute>=cutoff)throw new Error('Intraday entries close at 3:25 PM IST; choose carry-forward');

@@ -109,6 +109,20 @@ for(const type of ['MARKET','LIMIT','STOPLOSS_LIMIT','STOPLOSS_MARKET']) {
  const migrated=new PaperEngine({storage:f.storage,now:f.now});
  assert.equal(migrated.state.positions[0].target,50,'manual selections survive migration');
 }
+{
+ const f=fixture();f.place({stoploss:100});f.tick(100);f.tick(90);
+ assert.equal(f.e.state.positions[0].trade_status,'closing');
+ assert.equal(f.e.state.cooldownUntil,0,'paper stop-loss does not start a cooldown');
+ assert.doesNotThrow(()=>f.place({clientOrderId:'immediate-after-paper-stop'}));
+ f.e.state.cooldownUntil=f.now()+300000;
+ f.e.transaction(()=>{});
+ const restarted=new PaperEngine({storage:f.storage,now:f.now});
+ assert.equal(restarted.state.cooldownUntil,0,'legacy persisted cooldown is cleared');
+ restarted.setConnected(true);restarted.onTick({...c,price:90,at:f.now(),sequence:999});
+ assert.doesNotThrow(()=>restarted.place({execution_mode:'PAPER',clientOrderId:'legacy-cooldown-entry',contract:c,lots:1}));
+ restarted.configure({enabled:false});
+ assert.throws(()=>restarted.place({execution_mode:'PAPER',clientOrderId:'disabled-after-cooldown',contract:c,lots:1}),/disabled/);
+}
 console.log('PASS: independent paper orders, triggers, latency, depth, partial fills, capital, fees, stops, trailing, disable, restart, reset, storage failure and mode isolation');
 
 {

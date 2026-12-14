@@ -60,7 +60,9 @@ contribute fees. Account P&L includes charges; position strategy uses gross P&L.
 
 Entry conditions reuse `decideEntry` and exact Telegram proposals. Position exits
 reuse `createPositionStrategy` through paper-only dependency injection, including
-existing total-rupee stops, peak exits, profit floors, cooldown and percent trailing.
+existing total-rupee stops, peak exits, profit floors and percent trailing.
+Paper trading has no stop-loss cooldown: new entries are allowed immediately
+after a stop-loss, including when an older snapshot contains a cooldown deadline.
 Stop-losses trigger exit intentions; fills on subsequent ticks may gap beyond the
 stop. An exit cancels any unfilled entry remainder. Repeated exits share a single
 pending virtual SELL. Disabling paper entries cancels pending BUY remainders while

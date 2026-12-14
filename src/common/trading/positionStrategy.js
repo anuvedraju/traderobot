@@ -6,6 +6,7 @@ function createPositionStrategy({
   closeTrade,
   startSearchCooldown,
   logger,
+  automaticRiskAdjustments = () => true,
 }) {
   const console = logger;
   const firstPeak = 1800;
@@ -14,6 +15,7 @@ function createPositionStrategy({
   // All tick-driven management, in execution order. Amounts are total-position
   // PnL in rupees. BFO and NFO use the same rules and thresholds.
   function manageRunningTrade(trade, symboltoken) {
+    const adjustRisk = automaticRiskAdjustments(trade);
     const tradeIdentifier = trade.orderid || symboltoken;
 
     if (trade.profit_loss > (trade.highest_profit || 0)) {
@@ -41,7 +43,7 @@ function createPositionStrategy({
     }
 
     // A take-profit amount is a pullback floor, activated only after a higher peak.
-    if (reachedExchangePeakNear) {
+    if (adjustRisk && reachedExchangePeakNear) {
       updateTrade(tradeIdentifier, { take_profit: 950 });
     }
     const takeProfitRupees =
@@ -64,6 +66,7 @@ function createPositionStrategy({
     // Tighten a larger loss allowance to -800. Never widen a tighter stop or
     // override a manual button selection, even after new peaks above 850.
     if (
+      adjustRisk &&
       trade.highest_profit > 850 &&
       stopLossRupees > 800 &&
       !trade.stop_loss_manual
@@ -73,6 +76,7 @@ function createPositionStrategy({
     }
     
     if (
+      adjustRisk &&
       trade.highest_profit > 1000 &&
       stopLossRupees > 1000 &&
       !trade.stop_loss_manual

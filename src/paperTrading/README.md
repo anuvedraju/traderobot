@@ -169,3 +169,9 @@ Cash equities use share quantities (lot size 1), broker tick sizes and NSE/BSE
 mode-3 ticks. Index benchmarks (AMXIDX), futures, debt/fund series and short sells
 are not treated as purchasable equities. Search computes the IST date once per
 request and prioritizes exact underlying names before limiting results.
+
+In paper manual trailing mode, the automatic ₹950 profit floor after a ₹1,500
+peak and automatic stop-loss tightening are disabled. Explicit stop-loss and
+take-profit amounts and selected percentage trailing remain active. Live strategy
+defaults are unchanged. Switching to manual removes an inherited automatic ₹950
+floor while preserving explicitly configured profit floors.

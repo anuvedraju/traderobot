@@ -38,6 +38,7 @@ class PaperEngine {
     this.migrateTrailingDefaults();
     this.execution = executionInterface('PAPER', { place: input => this.place(input), modify: input => this.modify(input.orderid, input), cancel: input => this.cancel(input.orderid) });
     this.strategy = createPositionStrategy({
+      automaticRiskAdjustments: trade => trade.first_peak_autoclose !== false,
       updateTrade: (id, patch) => { const p = this.position(id); if (patch.execution_mode || patch.orderid) throw new Error('Immutable paper identity'); Object.assign(p, patch); },
       closeTrade: id => this.closeInternal(id), startSearchCooldown: () => {},
       logger: { log: message => this.log('STRATEGY', { message }) },
@@ -260,14 +261,21 @@ class PaperEngine {
     return structuredClone(this.state.orders.find(o => o.orderid === order.orderid));
   }
   close(id) { return this.settleAtLtp(this.transaction(() => this.closeInternal(id))); }
+  clearAutomaticProfitFloor(p) {
+    const entry = this.state.orders.find(o => o.orderid === p.entryOrderId);
+    if (p.first_peak_autoclose === false && p.take_profit === 950 && !p.take_profit_manual && entry?.take_profit !== 950 && !this.state.logs.some(l => l.event === 'RISK_CHANGED' && l.positionId === p.orderid && l.patch?.take_profit === 950)) {
+      p.take_profit = entry?.take_profit ?? null;
+    }
+  }
   risk(id, patch) { return this.transaction(() => {
     const p = this.position(id); if (p.trade_status !== 'running') throw new Error('Running paper position required');
     for (const [key, value] of Object.entries(patch)) {
       if (key === 'first_peak_autoclose') { if (typeof value !== 'boolean') throw new Error('Boolean required'); }
       else if (!['stop_loss','take_profit','target'].includes(key) || (value !== null && (!Number.isFinite(value) || value < 0 || (key === 'target' && (value <= 0 || value > 100))))) throw new Error('Invalid risk setting');
       if (key === 'stop_loss' && value === null) throw new Error('Stop-loss required');
-      p[key] = value; if (key === 'stop_loss') p.stop_loss_manual = true;
+      p[key] = value; if (key === 'take_profit') p.take_profit_manual = true; if (key === 'stop_loss') p.stop_loss_manual = true;
     }
+    this.clearAutomaticProfitFloor(p);
     this.log('RISK_CHANGED', { positionId: id, patch }); return p;
   }); }
   onTick(q, simulatedOrderId = null) {
@@ -324,7 +332,7 @@ class PaperEngine {
       for (const p of this.state.positions.filter(p => p.trade_status !== 'closed' && this.quoteKey(p) === key)) {
         p.last_traded_price = quote.price; p.profit_loss = round(p.realized_profit_loss + (quote.price - p.buy_price) * p.quantity);
         p.highest_profit = Math.max(p.highest_profit, p.profit_loss);
-        if (!simulation && p.trade_status === 'running') this.strategy.manageRunningTrade(p, p.symboltoken);
+        if (!simulation && p.trade_status === 'running') { this.clearAutomaticProfitFloor(p); this.strategy.manageRunningTrade(p, p.symboltoken); }
       }
     });
   }

@@ -9,7 +9,7 @@ function fixture(patch={}) {
  let time=100000, sequence=0, disk;
  const storage={read:()=>disk,write:s=>{disk=structuredClone(s)}};
  const e=new PaperEngine({storage,now:()=>time});
- e.configure({enabled:true,flatChargePerOrder:0,latencyMs:0,slippageBps:0,spreadBps:0,brokerage:0,exchangeBps:0,bfoExchangeBps:0,ipftBps:0,sebiBps:0,gstPercent:0,sttSellBps:0,stampBuyBps:0,...patch});e.setConnected(true);
+ e.configure({exactLtpSimulation:false,enabled:true,flatChargePerOrder:0,latencyMs:0,slippageBps:0,spreadBps:0,brokerage:0,exchangeBps:0,bfoExchangeBps:0,ipftBps:0,sebiBps:0,gstPercent:0,sttSellBps:0,stampBuyBps:0,...patch});e.setConnected(true);
  const tick=(price,extra={})=>e.onTick({...c,price,at:time,sequence:++sequence,...extra});tick(100);
  const place=(input={})=>e.execution.place({execution_mode:'PAPER',clientOrderId:`test-intent-${++sequence}`,contract:c,ordertype:'MARKET',lots:1,stoploss:800,...input});
  return {e,storage,tick,place,advance:ms=>{time+=ms},now:()=>time};
@@ -51,13 +51,13 @@ for(const type of ['MARKET','LIMIT','STOPLOSS_LIMIT','STOPLOSS_MARKET']) {
  const f=fixture();f.place({take_profit:400});f.tick(100);const p=f.e.state.positions[0];f.tick(130);f.tick(120);assert.equal(p.trade_status,'closing');
 }
 {
- const f=fixture();f.place();f.tick(100);const p=f.e.state.positions[0];f.e.configure({enabled:false});f.tick(50);assert.equal(p.trade_status,'closing');f.tick(49);assert.equal(p.trade_status,'closed');assert.throws(()=>f.place(),/disabled/);
+ const f=fixture();f.place();f.tick(100);const p=f.e.state.positions[0];f.e.configure({exactLtpSimulation:false,enabled:false});f.tick(50);assert.equal(p.trade_status,'closing');f.tick(49);assert.equal(p.trade_status,'closed');assert.throws(()=>f.place(),/disabled/);
 }
 {
  const f=fixture({flatChargePerOrder:38});f.place({lots:2});f.tick(100);f.tick(100);const p=f.e.state.positions[0];f.e.close(p.orderid);f.tick(100);f.tick(100);assert.equal(p.trade_status,'closed');assert.equal(f.e.state.orders[0].fills.reduce((s,f)=>s+f.chargeBreakdown.flat,0),38);assert.ok(Math.abs(f.e.snapshot().account.pnl+f.e.snapshot().account.charges)<0.02);
 }
 {
- const f=fixture();f.place({ordertype:'LIMIT',price:99});const e=new PaperEngine({storage:f.storage,now:f.now});assert.equal(e.connected,false);e.setConnected(true);e.onTick({...c,price:98,at:f.now(),sequence:100});assert.equal(e.state.positions.length,1);e.close(e.state.positions[0].orderid);assert.throws(()=>e.reset(200000,'RESET PAPER TRADING'),/Close/);e.onTick({...c,price:98,at:f.now()+1,sequence:101});assert.throws(()=>e.reset(200000,'yes'),/Type/);e.reset(200000,'RESET PAPER TRADING');assert.equal(e.state.cash,200000);assert.throws(()=>e.configure({capital:1}),/reset/);
+ const f=fixture();f.place({ordertype:'LIMIT',price:99});const e=new PaperEngine({storage:f.storage,now:f.now});assert.equal(e.connected,false);e.setConnected(true);e.onTick({...c,price:98,at:f.now(),sequence:100});assert.equal(e.state.positions.length,1);e.close(e.state.positions[0].orderid);assert.throws(()=>e.reset(200000,'RESET PAPER TRADING'),/Close/);e.onTick({...c,price:98,at:f.now()+1,sequence:101});assert.throws(()=>e.reset(200000,'yes'),/Type/);e.reset(200000,'RESET PAPER TRADING');assert.equal(e.state.cash,200000);assert.throws(()=>e.configure({exactLtpSimulation:false,capital:1}),/reset/);
 }
 {
  const f=fixture();f.storage.write=()=>{throw new Error('disk failure')};assert.throws(()=>f.place(),/disk/);assert.equal(f.e.state.orders.length,0);assert.throws(()=>f.place(),/halted/);

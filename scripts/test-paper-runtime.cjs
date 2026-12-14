@@ -12,7 +12,7 @@ const signal=id=>({id,parsedSignal:{underlying:'SENSEX',entryType:'ABOVE',entryP
 const tick=(price=100,sequence=1)=>feed.feedEmitter.emit('tick',{subscription_mode:'3',exchange_type:'4',token:'123',last_traded_price:String(price*100),exchange_timestamp:String(Date.now()),sequence_number:String(sequence)});
 (async()=>{
  try{
- e.configure({defaultProductType:'CARRYFORWARD',enabled:true,autoTradingEnabled:true,latencyMs:0});
+ e.configure({exactLtpSimulation:false,defaultProductType:'CARRYFORWARD',enabled:true,autoTradingEnabled:true,latencyMs:0});
  runtime.observe(signal('signal-one'));runtime.observe(signal('signal-one'));assert.equal(Object.keys(e.state.signals).length,1);
  tick(101);const duplicate=await Promise.allSettled([runtime.executeSignal('signal-one',true),runtime.executeSignal('signal-one',true)]);assert.equal(duplicate.filter(r=>r.status==='fulfilled').length,1);assert.equal(e.state.orders.length,1);
  await runtime.executeSignal('signal-one',true);assert.equal(e.state.orders.length,1);
@@ -20,8 +20,8 @@ const tick=(price=100,sequence=1)=>feed.feedEmitter.emit('tick',{subscription_mo
  feed.feedEmitter.emit('feedStatus',{isFeedConnected:false,isSessionActive:true});assert.equal(e.quotes.size,0);
  runtime.observe(signal('offline'));await assert.rejects(runtime.executeSignal('offline'),/Fresh/);
  feed.feedEmitter.emit('feedStatus',{isFeedConnected:true,isSessionActive:true});tick(101,3);
- runtime.observe(signal('race'));resolveContract=true;const job=runtime.executeSignal('race',true);e.configure({enabled:false});resolveContract(c);await assert.rejects(job,/disabled/);assert.equal(e.state.orders.length,1);
- resolveContract=null;e.configure({enabled:true});runtime.observe(signal('invalidated'));runtime.invalidate('invalidated');await assert.rejects(runtime.executeSignal('invalidated'),/unavailable/);
+ runtime.observe(signal('race'));resolveContract=true;const job=runtime.executeSignal('race',true);e.configure({exactLtpSimulation:false,enabled:false});resolveContract(c);await assert.rejects(job,/disabled/);assert.equal(e.state.orders.length,1);
+ resolveContract=null;e.configure({exactLtpSimulation:false,enabled:true});runtime.observe(signal('invalidated'));runtime.invalidate('invalidated');await assert.rejects(runtime.executeSignal('invalidated'),/unavailable/);
  runtime.observe(signal('telegram-disconnected'));runtime.setTelegramReady(false);await assert.rejects(runtime.executeSignal('telegram-disconnected',true),/disabled/);assert.equal(e.state.signals['telegram-disconnected'].orderid,undefined);runtime.setTelegramReady(true);runtime.invalidate('telegram-disconnected');
  runtime.observe(signal('telegram-race'));resolveContract=true;const telegramJob=runtime.executeSignal('telegram-race',true);runtime.setTelegramReady(false);resolveContract(c);await assert.rejects(telegramJob,/disabled/);assert.equal(e.state.signals['telegram-race'].orderid,undefined);resolveContract=null;runtime.setTelegramReady(true);runtime.invalidate('telegram-race');
  // Recovered virtual order and signal IDs must not touch any live API.
@@ -42,7 +42,7 @@ const tick=(price=100,sequence=1)=>feed.feedEmitter.emit('tick',{subscription_mo
  await assert.rejects(runtime.executeSignal('reject'),/unavailable/);
  runtime.observe(signal('delete'));runtime.signalAction('delete','delete');runtime.observe(signal('delete'));assert.equal(e.state.signals.delete.deleted,true);assert.equal(e.snapshot().signals.some(s=>s.id==='delete'),false);assert.deepEqual(runtime.signalAction('delete','delete'),{id:'delete',deleted:true});
  // The auto window cannot extend manual freshness, or erase a still-valid manual form.
- e.configure({autoMaxSignalAgeSeconds:1,maxSignalAgeSeconds:60});
+ e.configure({exactLtpSimulation:false,autoMaxSignalAgeSeconds:1,maxSignalAgeSeconds:60});
  runtime.observe({...signal('auto-expired-manual-valid'),receivedAt:new Date(Date.now()-5000).toISOString()});
  await runtime.processSignals();
  assert.equal(e.state.signals['auto-expired-manual-valid'].status,'PENDING_APPROVAL');
@@ -50,7 +50,7 @@ const tick=(price=100,sequence=1)=>feed.feedEmitter.emit('tick',{subscription_mo
  tick(101,4);
  const fallback=await runtime.executeSignal('auto-expired-manual-valid',false,{mode:'MARKET',proposalId:e.state.signals['auto-expired-manual-valid'].orderProposal.id});
  assert.equal(fallback.source,'TELEGRAM_APPROVED');
- e.configure({autoMaxSignalAgeSeconds:60,maxSignalAgeSeconds:1});
+ e.configure({exactLtpSimulation:false,autoMaxSignalAgeSeconds:60,maxSignalAgeSeconds:1});
  runtime.observe({...signal('manual-expired-auto-longer'),receivedAt:new Date(Date.now()-5000).toISOString()});
  await assert.rejects(runtime.executeSignal('manual-expired-auto-longer',true),/expired/);
  await runtime.processSignals();assert.equal(e.state.signals['manual-expired-auto-longer'].status,'EXPIRED');
@@ -58,19 +58,19 @@ const tick=(price=100,sequence=1)=>feed.feedEmitter.emit('tick',{subscription_mo
  let resume;
  const stopping=new PaperRuntime({feed,storage:{read:()=>undefined,write(){}},resolver:{resolve:()=>new Promise(resolve=>{resume=resolve})},loadMaster:async()=>[]});
  try {
-  stopping.engine.configure({defaultProductType:'CARRYFORWARD',enabled:true,autoTradingEnabled:true});stopping.observe(signal('shutdown-race'));
+  stopping.engine.configure({exactLtpSimulation:false,defaultProductType:'CARRYFORWARD',enabled:true,autoTradingEnabled:true});stopping.observe(signal('shutdown-race'));
   const pending=stopping.executeSignal('shutdown-race',true);assert.ok(resume);stopping.close();resume(c);
   await assert.rejects(pending,/disabled|settings changed/);assert.equal(stopping.engine.state.orders.length,0);
  }finally{stopping.close();}
  // Concurrent refreshes, settings saves and rejection must not resurrect stale forms.
- e.configure({maxSignalAgeSeconds:60,autoTradingEnabled:false});
+ e.configure({exactLtpSimulation:false,maxSignalAgeSeconds:60,autoTradingEnabled:false});
  runtime.observe(signal('refresh-race'));await runtime.prepareSignal('refresh-race');
  const originalResolver=runtime.resolver.resolve,releases=[];
  runtime.resolver.resolve=()=>new Promise(resolve=>releases.push(resolve));
  const older=runtime.prepareSignal('refresh-race',true),newer=runtime.prepareSignal('refresh-race',true);
  releases[1](c);const latest=await newer,latestId=latest.orderProposal.id;
  releases[0](c);await assert.rejects(older,/changed/);assert.equal(e.state.signals['refresh-race'].orderProposal.id,latestId);
- const settingsRace=runtime.prepareSignal('refresh-race',true);e.configure({defaultLots:3});releases[2](c);
+ const settingsRace=runtime.prepareSignal('refresh-race',true);e.configure({exactLtpSimulation:false,defaultLots:3});releases[2](c);
  await assert.rejects(settingsRace,/changed/);assert.equal(e.state.signals['refresh-race'].orderProposal.id,latestId);
  const rejectionRace=runtime.prepareSignal('refresh-race',true);runtime.signalAction('refresh-race','reject');releases[3](c);
  await assert.rejects(rejectionRace,/unavailable/);assert.equal(e.state.signals['refresh-race'].status,'REJECTED');

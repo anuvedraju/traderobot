@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict');
+const {PaperEngine}=require('../src/paperTrading/engine');
+let now=Date.parse('2026-12-14T10:00:00+05:30'),seq=0;
+const e=new PaperEngine({storage:{read:()=>null,write:()=>{}},now:()=>now});
+e.configure({enabled:true,defaultProductType:'CARRYFORWARD'});e.setConnected(true);
+const c={exchange:'NFO',symboltoken:'123',tradingsymbol:'TEST',lotSize:20,tickSize:.05};
+const tick=price=>{now+=1000;e.onTick({...c,price,at:now,sequence:++seq});};
+const buy=()=>{tick(100);const o=e.place({execution_mode:'PAPER',contract:c,clientOrderId:`entry-${++seq}-test`,lots:1});return e.state.positions.find(p=>p.entryOrderId===o.orderid);};
+let p=buy();let o=e.positionSell(p.orderid,{action:'place',price:110});assert.equal(o.ordertype,'LIMIT');assert.equal(o.status,'pending');assert.equal(e.position(p.orderid).trade_status,'running');
+assert.throws(()=>e.positionSell(p.orderid,{action:'place',price:120}),/already/);
+tick(105);assert.equal(e.position(p.orderid).trade_status,'running');tick(110);assert.equal(e.position(p.orderid).trade_status,'closed');assert.equal(e.state.orders.find(r=>r.orderid===o.orderid).fills[0].price,110);
+p=buy();o=e.positionSell(p.orderid,{action:'place',price:95});assert.equal(o.ordertype,'STOPLOSS_LIMIT');assert.equal(o.price,94.95);tick(96);assert.equal(e.position(p.orderid).trade_status,'running');tick(94);assert.equal(e.state.orders.find(r=>r.orderid===o.orderid).triggered,true);assert.equal(e.position(p.orderid).trade_status,'running','gapped stop limit does not fill below limit');tick(94.95);assert.equal(e.position(p.orderid).trade_status,'closed');
+p=buy();o=e.positionSell(p.orderid,{action:'place',price:120});const modified=e.positionSell(p.orderid,{action:'modify',price:115});assert.equal(modified.orderid,o.orderid);assert.equal(modified.price,115);e.positionSell(p.orderid,{action:'cancel'});tick(120);assert.equal(e.position(p.orderid).trade_status,'running');assert.throws(()=>e.positionSell(p.orderid,{action:'place',price:100.03}),/tick/);
+o=e.positionSell(p.orderid,{action:'place',price:130});const exit=e.close(p.orderid);assert.equal(exit.status,'complete');assert.equal(e.state.orders.find(r=>r.orderid===o.orderid).status,'cancelled');assert.equal(e.state.orders.filter(r=>r.positionId===p.orderid&&r.status==='complete').length,1);
+console.log('PASS: position target/stop sells, gap limits, modify/cancel, duplicate protection and market override');

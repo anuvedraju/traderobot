@@ -7,7 +7,7 @@ const round = n => Math.round(n * 100) / 100;
 const active = o => ['pending', 'partial'].includes(o.status);
 const defaults = {
   defaultProductType: 'INTRADAY', enabled: false, autoTradingEnabled: false, capital: 100000, defaultLots: 1, stopLoss: 800,
-  latencyMs: 250, slippageBps: 5, spreadBps: 10, maxAgeMs: 2000, fallbackLotsPerTick: 1,
+  exactLtpSimulation: true, latencyMs: 250, slippageBps: 5, spreadBps: 10, maxAgeMs: 2000, fallbackLotsPerTick: 1,
   flatChargePerOrder: 38,
   niftyMaxLateEntryPoints: 2, bankniftyMaxLateEntryPoints: 2, sensexMaxLateEntryPoints: 2, autoMaxSignalAgeSeconds: 60,
   brokerage: 20, brokerageBps: 0, exchangeBps: 3.55299, bfoExchangeBps: 3.25, ipftBps: 0.00001, sebiBps: 0.01, gstPercent: 18, sttSellBps: 15, stampBuyBps: 0.3,
@@ -138,10 +138,10 @@ class PaperEngine {
   quoteKey(c) { return `${c.exchange}:${c.symboltoken}`; }
   quote(c) {
     const q = this.quotes.get(this.quoteKey(c));
-    if (!this.connected || !q || this.now() - q.at > this.state.settings.maxAgeMs || q.at > this.now() + 1000) throw new Error('Fresh connected market data required');
+    if (!q || q.at > this.now() + 1000 || (!this.state.settings.exactLtpSimulation && (!this.connected || this.now() - q.at > this.state.settings.maxAgeMs))) throw new Error('Fresh connected market data required');
     return q;
   }
-  setConnected(connected) { this.connected = Boolean(connected); if (!connected) this.quotes.clear(); }
+  setConnected(connected) { this.connected = Boolean(connected); if (!connected && !this.state.settings.exactLtpSimulation) this.quotes.clear(); }
   charges(side, value, venue = "NFO") {
     const flat = value > 0 ? this.state.settings.flatChargePerOrder : 0;
     return { flat, total: flat };
@@ -149,7 +149,7 @@ class PaperEngine {
 
   reserve(o, q = this.quote(o)) {
     const s = this.state.settings;
-    const base = ['LIMIT','STOPLOSS_LIMIT'].includes(o.ordertype) ? o.price : q.ask * (1 + s.slippageBps / 10000);
+    const base = ['LIMIT','STOPLOSS_LIMIT'].includes(o.ordertype) ? o.price : s.exactLtpSimulation ? q.price : q.ask * (1 + s.slippageBps / 10000);
     const value = (o.quantity - o.filled) * base;
     return value + (o.filled > 0 ? 0 : (o.chargePerOrder ?? this.state.settings.flatChargePerOrder));
   }
@@ -165,7 +165,7 @@ class PaperEngine {
       if (!existing) throw new Error("Order key belongs to reset history; submit a new intent");
       return structuredClone(existing);
     }
-    return this.transaction(() => {
+    const placed = this.transaction(() => {
       if (input.transactiontype === 'SELL') { const order = this.closeInternal(input.positionId); if (order) this.state.keys[key] = { orderid: order.orderid, fingerprint }; return order; }
       if (input.transactiontype && input.transactiontype !== 'BUY') throw new Error('Only long option entries supported');
       if (!this.state.settings.enabled || this.now() < this.state.cooldownUntil) throw new Error('Paper entries disabled or stop-loss cooldown active');
@@ -192,6 +192,7 @@ class PaperEngine {
       this.state.orders.push(order); this.state.keys[key] = { orderid: order.orderid, fingerprint };
       this.log('ORDER_PLACED', { orderid: order.orderid, source: order.source, contract: c, ordertype: type, quantity: order.quantity, price, triggerprice, stopLoss: stop }); return order;
     });
+    return this.settleAtLtp(placed);
   }
   modify(id, input) {
     return this.transaction(() => {
@@ -209,10 +210,40 @@ class PaperEngine {
     });
   }
   cancel(id) { return this.transaction(() => { const o = this.state.orders.find(row => row.orderid === id); if (!o || !active(o) || o.transactiontype !== 'BUY') throw new Error('Only pending paper entries can be cancelled'); o.status = 'cancelled'; o.reserved = 0; this.log('ORDER_CANCELLED', { orderid: id }); return o; }); }
+  positionSell(id, input = {}) {
+    const result = this.transaction(() => {
+      const p = this.position(id);
+      if (p.trade_status !== 'running') throw new Error('Running paper position required');
+      const existing = this.state.orders.find(o => o.positionId === id && o.transactiontype === 'SELL' && active(o));
+      if (existing?.filled) throw new Error('Partially filled exit cannot be changed; use market close');
+      if (input.action === 'cancel') {
+        if (!existing) throw new Error('No active paper sell order');
+        existing.status = 'cancelled'; this.log('EXIT_CANCELLED', { orderid:existing.orderid, positionId:id }); return existing;
+      }
+      if (!['place','modify'].includes(input.action)) throw new Error('Unsupported paper sell action');
+      if ((input.action === 'modify') !== Boolean(existing)) throw new Error(existing ? 'Active paper sell order already exists' : 'No active paper sell order');
+      const price = Number(input.price), q = this.quote(p);
+      if (!(price > 0) || !Number.isFinite(price) || Math.abs(price / p.tickSize - Math.round(price / p.tickSize)) > 1e-6) throw new Error('Sell price must be positive and match contract tick size');
+      const target = price > q.price;
+      const limit = target ? price : Number((price - p.tickSize).toFixed(8));
+      if (!(limit > 0)) throw new Error('Sell stop price must exceed one tick');
+      // Reuse the isolated exit ledger and freeze any unfinished entry remainder.
+      const o = existing || this.closeInternal(id);
+      Object.assign(o, { ordertype:target?'LIMIT':'STOPLOSS_LIMIT', price:limit, triggerprice:target?0:price, triggered:false, eligibleAt:this.now()+this.state.settings.latencyMs });
+      p.trade_status = 'running';
+      this.log(existing?'EXIT_MODIFIED':'EXIT_PLACED', { orderid:o.orderid, positionId:id, price:o.price, triggerprice:o.triggerprice, ordertype:o.ordertype });
+      return o;
+    });
+    return input.action === 'cancel' ? result : this.settleAtLtp(result);
+  }
   closeInternal(id) {
     const p = this.position(id);
     if (p.trade_status === 'closed') return null;
-    const existing = this.state.orders.find(o => o.positionId === id && o.transactiontype === 'SELL' && active(o)); if (existing) return existing;
+    const existing = this.state.orders.find(o => o.positionId === id && o.transactiontype === 'SELL' && active(o)); if (existing) {
+      if (existing.ordertype === 'MARKET') return existing;
+      existing.status = 'cancelled';
+      this.log('EXIT_REPLACED_BY_MARKET', { orderid:existing.orderid, positionId:id });
+    }
     // Freeze/cancel any remainder so a partial entry cannot add new exposure.
     const entry = this.state.orders.find(o => o.orderid === p.entryOrderId);
     if (entry && active(entry)) { entry.status = 'cancelled'; entry.reserved = 0; }
@@ -220,7 +251,13 @@ class PaperEngine {
     this.state.orders.push(o); p.trade_status = 'closing';
     this.log('EXIT_REQUESTED', { orderid: o.orderid, positionId: id }); return o;
   }
-  close(id) { return this.transaction(() => this.closeInternal(id)); }
+  settleAtLtp(order) {
+    if (!order || !this.state.settings.exactLtpSimulation) return order;
+    const q = this.quotes.get(this.quoteKey(order));
+    if (q && q.at <= this.now() + 1000) this.onTick(q, order.orderid);
+    return structuredClone(this.state.orders.find(o => o.orderid === order.orderid));
+  }
+  close(id) { return this.settleAtLtp(this.transaction(() => this.closeInternal(id))); }
   risk(id, patch) { return this.transaction(() => {
     const p = this.position(id); if (p.trade_status !== 'running') throw new Error('Running paper position required');
     for (const [key, value] of Object.entries(patch)) {
@@ -231,31 +268,32 @@ class PaperEngine {
     }
     this.log('RISK_CHANGED', { positionId: id, patch }); return p;
   }); }
-  onTick(q) {
+  onTick(q, simulatedOrderId = null) {
     this.enforceSession();
-    if (!this.connected || !Number.isFinite(q.price) || q.price <= 0 || !Number.isFinite(q.at) || this.now() - q.at > this.state.settings.maxAgeMs || q.at > this.now() + 1000) return;
+    const simulation = simulatedOrderId != null && this.state.settings.exactLtpSimulation;
+    if ((!simulation && !this.connected) || !Number.isFinite(q.price) || q.price <= 0 || !Number.isFinite(q.at) || (!simulation && this.now() - q.at > this.state.settings.maxAgeMs) || q.at > this.now() + 1000) return;
     const key = this.quoteKey(q), old = this.quotes.get(key);
-    if (old && (q.at < old.at || (q.at === old.at && Number(q.sequence) <= Number(old.sequence)))) return;
+    if (!simulation && old && (q.at < old.at || (q.at === old.at && Number(q.sequence) <= Number(old.sequence)))) return;
     const spread = q.price * this.state.settings.spreadBps / 20000;
     const quote = { ...q, bid: q.bid > 0 ? q.bid : Math.max(q.tickSize || 0.05, q.price - spread), ask: q.ask > 0 ? q.ask : q.price + spread };
     if (quote.ask < quote.bid) return;
-    this.quotes.set(key, quote);
+    if (!simulation) this.quotes.set(key, quote);
     if (!this.state.orders.some(o => active(o) && this.quoteKey(o) === key) && !this.state.positions.some(p => p.trade_status !== 'closed' && this.quoteKey(p) === key)) return;
     return this.transaction(() => {
       // Shared visible liquidity budget across all virtual orders on this tick.
       const available = { BUY: Number.isFinite(q.askQty) ? Math.max(0,q.askQty) : null, SELL: Number.isFinite(q.bidQty) ? Math.max(0,q.bidQty) : null };
-      for (const o of this.state.orders.filter(o => active(o) && this.quoteKey(o) === key)) {
-        if (this.now() < o.eligibleAt || quote.at < o.eligibleAt) continue;
+      for (const o of this.state.orders.filter(o => active(o) && this.quoteKey(o) === key && (!simulation || o.orderid === simulatedOrderId))) {
+        if (!this.state.settings.exactLtpSimulation && (this.now() < o.eligibleAt || quote.at < o.eligibleAt)) continue;
         if (o.transactiontype === 'BUY' && !this.state.settings.enabled) continue;
         if (o.ordertype.startsWith('STOPLOSS') && !o.triggered) {
-          if (quote.price < o.triggerprice) continue;
+          if (o.transactiontype === 'SELL' ? quote.price > o.triggerprice : quote.price < o.triggerprice) continue;
           o.triggered = true; this.log('TRIGGERED', { orderid: o.orderid });
         }
         const side = o.transactiontype;
-        let price = (side === 'BUY' ? quote.ask : quote.bid) * (1 + (side === 'BUY' ? 1 : -1) * this.state.settings.slippageBps / 10000);
-        price = Number(((side === 'BUY' ? Math.ceil : Math.floor)(price / o.tickSize - (side === 'BUY' ? 1e-8 : -1e-8)) * o.tickSize).toFixed(8));
-        if (!(price > 0) || (o.ordertype.includes('LIMIT') && price > o.price)) continue;
-        let qty = Math.min(o.quantity - o.filled, available[side] ?? o.lotSize * this.state.settings.fallbackLotsPerTick);
+        let price = this.state.settings.exactLtpSimulation ? quote.price : (side === 'BUY' ? quote.ask : quote.bid) * (1 + (side === 'BUY' ? 1 : -1) * this.state.settings.slippageBps / 10000);
+        if (!this.state.settings.exactLtpSimulation) price = Number(((side === 'BUY' ? Math.ceil : Math.floor)(price / o.tickSize - (side === 'BUY' ? 1e-8 : -1e-8)) * o.tickSize).toFixed(8));
+        if (!(price > 0) || (o.ordertype.includes('LIMIT') && (side === 'SELL' ? price < o.price : price > o.price))) continue;
+        let qty = this.state.settings.exactLtpSimulation ? o.quantity - o.filled : Math.min(o.quantity - o.filled, available[side] ?? o.lotSize * this.state.settings.fallbackLotsPerTick);
         // Derivatives fills remain whole lots, even with shallow displayed depth.
         qty = Math.floor(qty / o.lotSize) * o.lotSize; if (qty <= 0) continue;
         if (side === 'BUY') {
@@ -265,7 +303,8 @@ class PaperEngine {
         if (available[side] != null) available[side] -= qty;
         // Charge once on the first fill, including orders filled over multiple ticks.
         const fee = o.filled === 0 ? (o.chargePerOrder ?? this.state.settings.flatChargePerOrder) : 0;
-        o.fills.push({ at: this.now(), price, quantity: qty, charges: fee, estimated: !(q.bid > 0 && q.ask > 0), chargeBreakdown: { flat: fee, total: fee } });
+        const cachedQuote = !this.connected || this.now() - quote.at > this.state.settings.maxAgeMs;
+        o.fills.push({ quoteAt:quote.at, priceSource:cachedQuote?'CACHED_LTP':this.state.settings.exactLtpSimulation?'LTP':'SIMULATED_DEPTH', at: this.now(), price, quantity: qty, charges: fee, estimated: !(q.bid > 0 && q.ask > 0), chargeBreakdown: { flat: fee, total: fee } });
         o.filled += qty; o.status = o.filled === o.quantity ? 'complete' : 'partial';
         if (side === 'BUY') {
           this.state.cash -= price * qty + fee;
@@ -274,16 +313,16 @@ class PaperEngine {
           p.buy_price = (p.buy_price * p.quantity + price * qty) / (p.quantity + qty); p.quantity += qty; p.charges += fee; p.entryCharges += fee;
           o.reserved = active(o) ? this.reserve(o,quote) : 0;
         } else {
-          const p = this.position(o.positionId); this.state.cash += price * qty - fee;
+          const p = this.position(o.positionId); p.trade_status = 'closing'; this.state.cash += price * qty - fee;
           p.realized_profit_loss += (price - p.buy_price) * qty; p.charges += fee; p.quantity -= qty;
           if (p.quantity === 0) { p.trade_status = 'closed'; p.closedAt = this.now(); p.profit_loss = round(p.realized_profit_loss); }
         }
-        this.log('FILL', { orderid: o.orderid, side, price, quantity: qty, charges: fee, estimatedPrice: !(q.bid > 0 && q.ask > 0), estimatedLiquidity: available[side] == null });
+        this.log('FILL', { quoteAt:quote.at, priceSource:cachedQuote?'CACHED_LTP':this.state.settings.exactLtpSimulation?'LTP':'SIMULATED_DEPTH', orderid: o.orderid, side, price, quantity: qty, charges: fee, estimatedPrice: !(q.bid > 0 && q.ask > 0), estimatedLiquidity: available[side] == null });
       }
       for (const p of this.state.positions.filter(p => p.trade_status !== 'closed' && this.quoteKey(p) === key)) {
         p.last_traded_price = quote.price; p.profit_loss = round(p.realized_profit_loss + (quote.price - p.buy_price) * p.quantity);
         p.highest_profit = Math.max(p.highest_profit, p.profit_loss);
-        if (p.trade_status === 'running') this.strategy.manageRunningTrade(p, p.symboltoken);
+        if (!simulation && p.trade_status === 'running') this.strategy.manageRunningTrade(p, p.symboltoken);
       }
     });
   }
@@ -326,7 +365,7 @@ class PaperEngine {
     const marketValue = s.positions.filter(p => p.trade_status !== 'closed').reduce((sum,p) => sum + p.quantity * (p.last_traded_price || p.buy_price),0);
     const equity = s.cash + marketValue;
     return { execution_mode: 'PAPER', revision: s.revision, settings: s.settings, orders: s.orders, positions: s.positions,
-      quotes: [...this.quotes.values()], signals: Object.values(s.signals).filter(signal => !signal.archived && !signal.deleted).map(signal => {
+      quotes: [...this.quotes.values()].map(q=>({...q,stale:!this.connected||this.now()-q.at>s.settings.maxAgeMs})), signals: Object.values(s.signals).filter(signal => !signal.archived && !signal.deleted).map(signal => {
         const order = s.orders.find(o => o.orderid === signal.orderid);
         return { ...signal, status: signal.invalidated ? 'INVALIDATED' : order ? ({complete:'FILLED',partial:'PARTIALLY_FILLED',cancelled:'CANCELLED',rejected:'REJECTED',pending:'SUBMITTED'}[order.status] || signal.status) : signal.status };
       }), logs: s.logs.slice(-200), health: { connected: this.connected, fault: this.fault },

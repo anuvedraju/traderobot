@@ -4,7 +4,7 @@ const c={symboltoken:'session-test',tradingsymbol:'TEST',exchange:'NFO',lotSize:
 let at=Date.parse('2026-12-08T09:30:00+05:30'),disk,seq=0;
 const storage={read:()=>disk&&structuredClone(disk),write:s=>{disk=structuredClone(s)}};
 let e=new PaperEngine({storage,now:()=>at});
-e.configure({enabled:true,latencyMs:0,slippageBps:0,spreadBps:0});e.setConnected(true);
+e.configure({exactLtpSimulation:false,enabled:true,latencyMs:0,slippageBps:0,spreadBps:0});e.setConnected(true);
 const tick=()=>e.onTick({...c,price:100,bid:100,ask:100,bidQty:1000,askQty:1000,at,sequence:++seq});
 const place=(producttype,extra={})=>e.execution.place({execution_mode:'PAPER',clientOrderId:`session-order-${++seq}`,contract:c,producttype,ordertype:'MARKET',lots:1,...extra});
 tick();const day=place('INTRADAY'),carry=place('CARRYFORWARD');tick();

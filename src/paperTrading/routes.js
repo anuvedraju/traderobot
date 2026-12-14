@@ -27,6 +27,7 @@ function routes() {
   router.post('/orders', route((req,r) => r.place(req.body)));
   router.post('/orders/:id/modify', route((req,r) => r.engine.execution.modify({ ...req.body, orderid:req.params.id })));
   router.post('/orders/:id/cancel', route((req,r) => r.engine.execution.cancel({ ...req.body, orderid:req.params.id })));
+  router.post('/positions/:id/sell', route((req,r) => r.engine.positionSell(req.params.id,req.body)));
   router.post('/positions/:id/close', route((req,r) => r.engine.close(req.params.id)));
   router.post('/positions/:id/risk', route((req,r) => r.engine.risk(req.params.id,req.body.patch || {})));
   router.post('/settings', route((req,r) => r.engine.configure(req.body.settings || {})));

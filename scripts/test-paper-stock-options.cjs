@@ -11,7 +11,7 @@ let sequence=0;const tick=()=>feed.feedEmitter.emit('tick',{subscription_mode:'3
 (async()=>{try{
  const c=await runtime.contract('NFO',stock.token);assert.equal(c.lotSize,250);assert.equal(c.tickSize,.25);
  for(const token of ['future-0','cash','expired'])await assert.rejects(runtime.contract(token==='cash'?'NSE':'NFO',token),/option contract/);
- runtime.engine.configure({exactLtpSimulation:false,enabled:true,defaultProductType:'CARRYFORWARD',latencyMs:0,slippageBps:0,spreadBps:0});tick();
+ runtime.engine.configure({enabled:true,defaultProductType:'CARRYFORWARD',});tick();
  const order=await runtime.place({execution_mode:'PAPER',exchange:'NFO',symboltoken:stock.token,lots:2,ordertype:'MARKET',clientOrderId:'stock-option-test',contract:{lotSize:1},instrumenttype:'FUTSTK'});
  assert.equal(order.quantity,500);assert.equal(order.instrumenttype,'OPTSTK');tick();
  const p=runtime.engine.state.positions[0];assert.equal(p.instrumenttype,'OPTSTK');assert.equal(p.quantity,500);assert.equal(p.producttype,'CARRYFORWARD');

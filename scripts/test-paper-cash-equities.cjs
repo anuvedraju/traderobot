@@ -16,7 +16,7 @@ const feed={feedEmitter:new EventEmitter(),getFeedStatus:()=>({isFeedConnected:t
 let disk,sequence=0;const runtime=new PaperRuntime({feed,loadMaster:async()=>rows,resolver:{},storage:{read:()=>undefined,write:s=>{disk=structuredClone(s)}}});
 const tick=(token,exchange,price)=>feed.feedEmitter.emit('tick',{subscription_mode:'3',exchange_type:exchange,token,last_traded_price:String(price*100),best_bid_price:String(price*100),best_ask_price:String(price*100),best_bid_quantity:'100',best_ask_quantity:'100',exchange_timestamp:String(Date.now()),sequence_number:String(++sequence)});
 (async()=>{try{
- runtime.engine.configure({exactLtpSimulation:false,enabled:true,defaultProductType:'CARRYFORWARD',latencyMs:0,slippageBps:0,spreadBps:0});
+ runtime.engine.configure({enabled:true,defaultProductType:'CARRYFORWARD',});
  for(const [row,exchange,price] of [[cash,'1',10],[bse,'3',20]]){
   const c=await runtime.contract(row.exch_seg,row.token);assert.equal(c.lotSize,1);assert.equal(c.expiry,null);
   tick(row.token,exchange,price);

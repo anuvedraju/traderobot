@@ -143,7 +143,8 @@ class PaperRuntime {
       if (!['SIGNAL','MARKET'].includes(input.mode || 'SIGNAL')) throw new Error('Unsupported paper BUY mode');
       const proposal = buildOrderProposal(signal, contract, lots, stoploss, automated ? 'SIGNAL' : input.mode || 'SIGNAL');
       proposal.order.producttype=input.producttype || s.defaultProductType;
-      const decision = automated ? decideEntry(signal.parsedSignal, { price: q.price, at: new Date(q.at).toISOString() }, s, proposal) : {order:proposal.order};
+      // Paper uses the latest known LTP without a quote-age gate; live rules remain independent.
+      const decision = automated ? decideEntry(signal.parsedSignal, { price: q.price, at: new Date().toISOString() }, s, proposal) : {order:proposal.order};
       if (decision.skip) throw new Error(decision.reason);
       if (s.cancelPreviousAutoOrders && automated) {
         const previous = this.engine.state.orders.filter(o => active(o) && o.source === 'TELEGRAM_AUTO' && o.signalId !== id);

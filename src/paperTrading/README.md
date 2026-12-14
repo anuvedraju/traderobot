@@ -39,13 +39,11 @@ positions and pending orders, preserving explicit targets and historical rows.
 
 Long NFO/BFO index-option and stock-option BUY entries support MARKET, LIMIT, STOPLOSS_LIMIT and
 STOPLOSS_MARKET. Triggered entries remain triggered through pullbacks. Matching
-waits for configured latency and a subsequent fresh tick; it never fills from
-historical prices at placement or after reconnect. Prices use ask for BUY and bid
-for SELL, adverse configured slippage, and adverse tick rounding. A limit price is
-never violated. Displayed quantity is shared across all virtual orders on a tick,
-with whole-lot partial fills. Empty displayed depth permits no fill. Without depth,
-configurable synthetic spread and per-tick lot participation are used and logged
-as estimates. Duplicate/out-of-order sequence updates cannot refill an order.
+uses the latest available LTP for BUY and SELL fills, including cached LTP while
+disconnected. Orders fill immediately when their limit/trigger conditions allow.
+There is no simulated latency, slippage, spread, quote-age cutoff or depth limit.
+Fills use whole lots and record LTP provenance. Duplicate/out-of-order sequence
+updates cannot refill an order. Live execution is independent.
 
 This is full-premium simulation, without short selling or leveraged margin.
 Available cash deducts premium and estimated charges; pending BUY orders reserve

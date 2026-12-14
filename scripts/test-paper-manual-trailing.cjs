@@ -14,15 +14,15 @@ function fixture({manual=true,profit=null}={}){
  const {p,tick}=fixture();tick(180);assert.equal(p.take_profit,null);assert.equal(p.stop_loss,2000);tick(145);assert.equal(p.trade_status,'running','no automatic 950 floor');tick(50);assert.equal(p.trade_status,'running','no automatic 800 loss limit');tick(0.05);assert.equal(p.trade_status,'running');
 }
 {
- const {e,p,tick}=fixture();e.risk(p.orderid,{target:50});tick(180);tick(139);assert.equal(p.trade_status,'closing','selected percentage trailing remains active');
+ const {e,p,tick}=fixture();e.risk(p.orderid,{target:50});tick(180);tick(139);assert.equal(p.trade_status,'closed','selected percentage trailing remains active');
 }
 {
- const {p,tick}=fixture({profit:950});tick(180);tick(145);assert.equal(p.trade_status,'closing','explicit entry floor remains active');
+ const {p,tick}=fixture({profit:950});tick(180);tick(145);assert.equal(p.trade_status,'closed','explicit entry floor remains active');
 }
 {
- const {e,p,tick}=fixture({manual:false});tick(180);assert.equal(p.take_profit,950);assert.equal(p.stop_loss,10);e.risk(p.orderid,{first_peak_autoclose:false});assert.equal(p.take_profit,null);e.risk(p.orderid,{take_profit:950});tick(145);assert.equal(p.trade_status,'closing','explicit manual 950 floor remains active');
+ const {e,p,tick}=fixture({manual:false});tick(180);assert.equal(p.take_profit,950);assert.equal(p.stop_loss,10);e.risk(p.orderid,{first_peak_autoclose:false});assert.equal(p.take_profit,null);e.risk(p.orderid,{take_profit:950});tick(145);assert.equal(p.trade_status,'closed','explicit manual 950 floor remains active');
 }
 {
- const {e,p,tick}=fixture();e.risk(p.orderid,{stop_loss:800});tick(59);assert.equal(p.trade_status,'closing','user-selected stop-loss remains active');
+ const {e,p,tick}=fixture();e.risk(p.orderid,{stop_loss:800});tick(59);assert.equal(p.trade_status,'closed','user-selected stop-loss remains active');
 }
 console.log('PASS: paper manual trailing skips automatic 950 floor and stop tightening, preserves selected profit floors and percentage trailing');

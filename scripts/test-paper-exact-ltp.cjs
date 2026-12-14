@@ -6,7 +6,7 @@ engine.configure({enabled:true,defaultProductType:'CARRYFORWARD',stopLoss:100000
 const c={exchange:'NFO',symboltoken:'123',tradingsymbol:'TEST',lotSize:20,tickSize:.05};
 const tick=price=>engine.onTick({...c,price,bid:price-1,ask:price+1,bidQty:0,askQty:0,at:now,sequence:++seq});
 const buy=(id,extra={})=>engine.place({execution_mode:'PAPER',clientOrderId:id,contract:c,lots:2,ordertype:'MARKET',...extra});
-assert.throws(()=>buy('no-quote-order'),/Fresh/);
+assert.throws(()=>buy('no-quote-order'),/LTP unavailable/);
 engine.setConnected(true);tick(100);
 let order=buy('exact-live-order');
 assert.equal(order.status,'complete');assert.equal(order.fills[0].price,100);assert.equal(order.filled,40);
@@ -24,5 +24,12 @@ assert.equal(engine.close(second.orderid).fills[0].price,110);
 const limit=buy('limit-offline-order',{ordertype:'LIMIT',price:90});assert.equal(limit.status,'pending');
 const stop=buy('stop-offline-order',{ordertype:'STOPLOSS_MARKET',triggerprice:120});assert.equal(stop.status,'pending');
 now+=1000;tick(85);assert.equal(engine.state.orders.find(o=>o.orderid===limit.orderid).status,'complete');assert.equal(engine.state.orders.find(o=>o.orderid===stop.orderid).status,'pending');
-engine.configure({exactLtpSimulation:false});engine.setConnected(false);assert.throws(()=>buy('legacy-offline-order'),/Fresh/);
-console.log('PASS: exact LTP buys/sells, cached fill provenance, retained quotes, reconnect P&L, limit/trigger rules and legacy freshness');
+engine.setConnected(false);assert.equal(buy('permanent-ltp-order').fills[0].price,85);
+now+=60000;engine.setConnected(true);
+engine.onTick({...c,price:86,at:now-30000,sequence:++seq,bid:90,ask:80,bidQty:0,askQty:0});
+assert.equal(buy('old-tick-ltp-order').fills[0].price,86,'quote age, crossed depth and zero liquidity do not affect LTP fills');
+const retired={exactLtpSimulation:false,latencyMs:500,slippageBps:100,spreadBps:100,maxAgeMs:1,fallbackLotsPerTick:1};
+const snapshot=structuredClone(engine.state);Object.assign(snapshot.settings,retired);
+const migrated=new PaperEngine({storage:{read:()=>snapshot,write(){}},now:()=>now});
+for(const key of Object.keys(retired)){assert.equal(Object.hasOwn(migrated.state.settings,key),false);assert.throws(()=>engine.configure({[key]:retired[key]}),/Unknown paper setting/);}
+console.log('PASS: exact LTP buys/sells, cached fill provenance, retained quotes, reconnect P&L, limit/trigger rules and retired settings migration');

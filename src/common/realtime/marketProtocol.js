@@ -12,6 +12,9 @@ function parseMarketTick(buffer) {
     exchange_timestamp: buffer.readBigInt64LE(35).toString(),
     last_traded_price: buffer.readBigInt64LE(43).toString(),
   };
+  if (buffer[0] === 2 && buffer.length >= 75) {
+    tick.volume_trade_for_the_day = buffer.readBigInt64LE(67).toString();
+  }
   // SNAP_QUOTE depth follows the official SDK's final buy/sell mapping:
   // flag 1 is buy depth, flag 0 is sell depth (147..347, 20 bytes/level).
   if (buffer[0] === 3 && buffer.length >= 347) {

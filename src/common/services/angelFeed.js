@@ -122,7 +122,8 @@ async function initAngelFeed({ jwtToken, feedToken, refreshSession, force = fals
         return;
       }
       const tick = parseMarketTick(message);
-      if (tick) feedEmitter.emit("tick", tick);
+      // Dedicated QUOTE subscriptions must never drive trading listeners.
+      if (tick) feedEmitter.emit(tick.subscription_mode === "2" ? "analysisTick" : "tick", tick);
     },
     onDown() { isConnected = isFeedConnected = false; emitFeedStatus(); },
     onUnauthorized: refresh,

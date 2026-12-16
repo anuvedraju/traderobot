@@ -132,3 +132,14 @@ console.log('PASS: independent paper orders, triggers, LTP-only fills, capital, 
  assert.deepEqual(f.e.snapshot().account,before);f.e.clearHistory();assert.deepEqual(f.e.snapshot().account,before);
  assert.ok(f.e.state.keys);assert.throws(()=>f.e.execution.place({execution_mode:'PAPER',clientOrderId:Object.keys(f.e.state.keys)[0],contract:c,ordertype:'MARKET',lots:1,stoploss:800}),/history/);
 }
+
+{
+ const f=fixture();
+ assert.throws(()=>f.place({first_peak_autoclose:'manual'}),/Boolean/);
+ const order=f.place({clientOrderId:'manual-entry-mode',ordertype:'LIMIT',price:90,first_peak_autoclose:false});
+ assert.equal(order.first_peak_autoclose,false);
+ assert.throws(()=>f.place({clientOrderId:'manual-entry-mode',ordertype:'LIMIT',price:90,first_peak_autoclose:true}),/Idempotency/);
+ const restored=new PaperEngine({storage:f.storage,now:f.now});restored.setConnected(true);
+ restored.onTick({...c,price:89,at:f.now(),sequence:999});
+ assert.equal(restored.state.positions[0].first_peak_autoclose,false);
+}

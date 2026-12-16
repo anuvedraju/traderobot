@@ -32,8 +32,8 @@ const tick=(price=100,sequence=1)=>feed.feedEmitter.emit('tick',{subscription_mo
  const proposal=e.state.signals['manual-market'].orderProposal;
  assert.equal(proposal.version,2);
  await assert.rejects(runtime.executeSignal('manual-market',false,{proposalId:'stale',mode:'MARKET'}),/changed/);
- const manual=await runtime.executeSignal('manual-market',false,{proposalId:proposal.id,mode:'MARKET',lots:2,stoploss:450});
- assert.equal(manual.ordertype,'MARKET');assert.equal(manual.price,0);assert.equal(manual.triggerprice,0);assert.equal(manual.lots,2);assert.equal(manual.stop_loss,450);
+ const manual=await runtime.executeSignal('manual-market',false,{proposalId:proposal.id,mode:'MARKET',lots:2,stoploss:450,first_peak_autoclose:false});
+ assert.equal(manual.first_peak_autoclose,false);assert.equal(e.state.positions.find(p=>p.entryOrderId===manual.orderid).first_peak_autoclose,false);assert.equal(manual.ordertype,'MARKET');assert.equal(manual.price,0);assert.equal(manual.triggerprice,0);assert.equal(manual.lots,2);assert.equal(manual.stop_loss,450);
  assert.equal((await runtime.executeSignal('manual-market',false,{mode:'MARKET'})).orderid,manual.orderid);
  runtime.observe(signal('manual-proposal'));await runtime.prepareSignal('manual-proposal');
  const ordinary=await runtime.executeSignal('manual-proposal',false,{mode:'SIGNAL',proposalId:e.state.signals['manual-proposal'].orderProposal.id});

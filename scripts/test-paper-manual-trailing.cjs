@@ -6,8 +6,8 @@ function fixture({manual=true,profit=null}={}){
  e.configure({enabled:true,defaultProductType:'CARRYFORWARD'});e.setConnected(true);
  const c={exchange:'NFO',symboltoken:'1',tradingsymbol:'TEST',lotSize:20,tickSize:.05};
  const tick=price=>{now+=1000;e.onTick({...c,price,at:now,sequence:++seq});};
- tick(100);e.place({execution_mode:'PAPER',clientOrderId:'manual-test-order',contract:c,lots:1,stoploss:2000,take_profit:profit});
- const p=e.state.positions[0];if(manual)e.risk(p.orderid,{first_peak_autoclose:false});
+ tick(100);e.place({execution_mode:'PAPER',clientOrderId:'manual-test-order',contract:c,lots:1,stoploss:2000,take_profit:profit,first_peak_autoclose:!manual});
+ const p=e.state.positions[0];assert.equal(p.first_peak_autoclose,!manual);
  return {e,p,tick};
 }
 {

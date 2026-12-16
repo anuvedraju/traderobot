@@ -1,8 +1,8 @@
 // Isolated market-data adapter for the standalone local KronosAI application.
-// No execution imports, subscription changes, login calls, or write endpoints.
+// No execution imports, login calls, or write endpoints.
 const express = require('express');
 const { getSmartApi } = require('../../common/controllers/authorizationController');
-const { feedEmitter } = require('../../common/services/angelFeed');
+const { feedEmitter, subscribeTokens, unsubscribeTokens } = require('../../common/services/angelFeed');
 const quotes = new Map();
 feedEmitter.on('tick', tick => {
   const token = String(tick.symboltoken || tick.token || '');
@@ -27,7 +27,72 @@ function validateQuery(q, now = Date.now()) {
 const router=express.Router();
 let busy=false, lastRequest=0;
 const cache=new Map();
-router.get('/quotes',(_req,res)=>res.json({success:true,data:[...quotes.values()].filter(q=>Date.now()-(q.received_at||q.timestamp)<120000)}));
+// Mode 2 is reserved for analysis. Each poll renews a short lease so a
+// disconnected desktop cannot leave its watchlist subscribed indefinitely.
+const streams = new Map();
+function expireStreams() {
+  for (const [key, stream] of streams) {
+    if (stream.until > Date.now()) continue;
+    streams.delete(key);
+    unsubscribeTokens([stream.token], stream.exchange, 2);
+  }
+}
+setInterval(expireStreams, 5000).unref();
+
+feedEmitter.on('analysisTick', tick => {
+  const exchange = ({1:'NSE',2:'NFO',3:'BSE',4:'BFO'})[tick.exchange_type];
+  const stream = streams.get(exchange + ':' + tick.token);
+  if (!stream) return;
+  const timestamp = Number(tick.exchange_timestamp), price = Number(tick.last_traded_price)/100;
+  const total = Number(tick.volume_trade_for_the_day);
+  if (!Number.isSafeInteger(timestamp) || timestamp < stream.started - 2000 ||
+      timestamp > Date.now()+2000 || timestamp < stream.quote?.timestamp ||
+      !Number.isFinite(price) || price <= 0) return;
+  const time = Math.floor(timestamp/60000)*60;
+  const day = Math.floor((time+19800)/86400);
+  const valid = Number.isSafeInteger(total) && total >= 0;
+  // First observation is a baseline, never charge the day's volume to one bar.
+  const delta = valid && stream.day === day && stream.total != null ? Math.max(0,total-stream.total) : 0;
+  if (day !== stream.day) stream.total = null;
+  if (valid) stream.total = total;
+  stream.day = day;
+  let bar = stream.minutes.at(-1);
+  if (!bar || bar.time !== time) {
+    bar = {time, open:price, high:price, low:price, close:price, volume:0};
+    stream.minutes.push(bar);
+    if (stream.minutes.length > 60) stream.minutes.shift();
+  }
+  bar.high = Math.max(bar.high, price);
+  bar.low = Math.min(bar.low, price);
+  bar.close = price;
+  bar.volume += delta;
+  stream.quote = {exchange,token:stream.token,price,timestamp,received_at:Date.now(),source:'feed',day_volume:stream.total};
+});
+
+router.get('/quotes',(req,res)=>{
+  const symbols = req.query?.symbols;
+  const rows = [...quotes.values()].filter(q=>Date.now()-q.received_at<120000);
+  if (symbols === undefined) return res.json({success:true,data:rows});
+  const keys = typeof symbols === 'string' ? [...new Set(symbols.split(','))] : [];
+  if (!keys.length || keys.length>32 || !keys.every(k=>/^(NSE|NFO|BSE|BFO):[0-9]{1,20}$/.test(k)))
+    return res.status(400).json({success:false,error:'Invalid analysis instruments'});
+  expireStreams();
+  if (new Set([...streams.keys(),...keys]).size>64)
+    return res.status(429).json({success:false,error:'Analysis subscription limit reached'});
+  const live = {};
+  for (const key of keys) {
+    if (!streams.has(key)) {
+      const [exchange,token] = key.split(':');
+      streams.set(key,{exchange,token,minutes:[],started:Date.now()});
+      subscribeTokens([token],exchange,2);
+    }
+    const stream = streams.get(key);
+    stream.until = Date.now()+30000;
+    live[key] = {started:stream.started,quote:stream.quote,minutes:stream.minutes};
+  }
+  res.set('Cache-Control','no-store');
+  return res.json({success:true,data:{rows,live}});
+});
 // A narrow fallback for searched instruments without an existing feed subscription.
 // This never subscribes/unsubscribes tokens and cannot invoke any execution API.
 const { quoteTime } = require('../../common/automation/quoteTime');

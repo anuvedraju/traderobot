@@ -161,7 +161,7 @@ class PaperEngine {
     if (input.execution_mode !== 'PAPER') throw new Error('PAPER mode required');
     const key = input.clientOrderId;
     if (typeof key !== 'string' || key.length < 8 || key.length > 160) throw new Error('Unique clientOrderId required');
-    const fingerprint = JSON.stringify([input.contract, input.ordertype, input.lots, input.price, input.triggerprice, input.stoploss, input.take_profit, input.target, input.transactiontype, input.positionId, input.producttype || this.state.settings.defaultProductType]);
+    const fingerprint = JSON.stringify([input.contract, input.ordertype, input.lots, input.price, input.triggerprice, input.stoploss, input.take_profit, input.target, input.transactiontype, input.positionId, input.producttype || this.state.settings.defaultProductType, ...(input.first_peak_autoclose === undefined ? [] : [input.first_peak_autoclose])]);
     if (this.state.keys[key]) {
       const prior = this.state.keys[key]; if (prior.fingerprint !== fingerprint) throw new Error('Idempotency key reused with different input');
       const existing = this.state.orders.find(o => o.orderid === prior.orderid);
@@ -184,11 +184,12 @@ class PaperEngine {
       const price = Number(input.price || 0), triggerprice = Number(input.triggerprice || 0);
       if ((type.includes('LIMIT') && !(price > 0)) || (type.startsWith('STOPLOSS') && !(triggerprice > 0)) || !Number.isFinite(price) || !Number.isFinite(triggerprice)) throw new Error('Invalid price or trigger');
       for (const v of [price, triggerprice]) if (v && Math.abs(v / c.tickSize - Math.round(v / c.tickSize)) > 1e-6) throw new Error('Price must match contract tick size');
+      if (input.first_peak_autoclose !== undefined && typeof input.first_peak_autoclose !== 'boolean') throw new Error('Boolean required for first_peak_autoclose');
       const stop = input.stoploss ?? this.state.settings.stopLoss;
       if (!Number.isFinite(stop) || stop < 0 || (input.take_profit != null && !Number.isFinite(input.take_profit)) || (input.target != null && (!Number.isFinite(input.target) || input.target <= 0 || input.target > 100))) throw new Error('Invalid risk settings');
       const q = this.quote(c);
       const order = { ...c, execution_mode: 'PAPER', orderid: `PAPER-O-${crypto.randomUUID()}`, producttype, transactiontype: 'BUY', chargePerOrder:this.state.settings.flatChargePerOrder, ordertype: type, lots, quantity: lots * c.lotSize, price, triggerprice,
-        stop_loss: stop, take_profit: input.take_profit ?? null, target: input.target ?? null, first_peak_autoclose: true,
+        stop_loss: stop, take_profit: input.take_profit ?? null, target: input.target ?? null, first_peak_autoclose: input.first_peak_autoclose ?? true,
         filled: 0, status: 'pending', triggered: false, createdAt: this.now(), source: input.source || 'MANUAL', signalId: input.signalId || null, fills: [], reserved: 0 };
       order.reserved = this.reserve(order, q);
       if (order.reserved > this.state.cash - this.reserved()) throw new Error('Insufficient paper capital');

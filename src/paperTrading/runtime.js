@@ -153,7 +153,7 @@ class PaperRuntime {
       }
       fresh();
       const order = this.engine.execution.place({ ...decision.order, execution_mode: 'PAPER', contract,
-        producttype:input.producttype || s.defaultProductType, lots: proposal.lots, clientOrderId: `paper-signal-${id}`, source: automated ? 'TELEGRAM_AUTO' : 'TELEGRAM_APPROVED', signalId: id });
+        producttype:input.producttype || s.defaultProductType, first_peak_autoclose:automated ? undefined : input.first_peak_autoclose, lots: proposal.lots, clientOrderId: `paper-signal-${id}`, source: automated ? 'TELEGRAM_AUTO' : 'TELEGRAM_APPROVED', signalId: id });
       this.engine.transaction(() => { signal = this.engine.state.signals[id]; signal.orderid = order.orderid; signal.status = 'SUBMITTED'; delete signal.error; this.engine.log('SIGNAL_EXECUTED', { signalId: id, orderid: order.orderid }); });
       return order;
     } finally { this.busySignals.delete(id); }
